@@ -11,8 +11,8 @@ android {
         applicationId 'com.phantom.p2cx'
         minSdk 26
         targetSdk 35
-        versionCode 13
-        versionName '0.9.1'
+        versionCode 19
+        versionName '0.9.6'
         buildConfigField 'String', 'CONTROL_URL', '"' + providers.gradleProperty('p2cxControlUrl').getOrElse('https://p2cx-control.vercel.app/api/access').replace('"', '') + '"'
         testInstrumentationRunner 'com.phantom.p2cx.ContractChecks'
     }

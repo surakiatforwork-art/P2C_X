@@ -231,6 +231,8 @@ public final class GalleryActivity extends Activity {
         if (request == 20 && result == RESULT_OK && data != null && data.getData() != null && "com.phantom.p2cx.images".equals(data.getData().getAuthority())) {
             Intent response = new Intent().setDataAndType(data.getData(), "image/jpeg");
             response.setClipData(ClipData.newRawUri("P2C_X image", data.getData()));
+            try { ImageTransfer.attach(this, response, getCallingPackage()); }
+            catch (Exception e) { android.util.Log.w("P2C_X", "Selected image transfer unavailable; using URI grant", e); }
             response.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); setResult(RESULT_OK, response); finish();
         }
     }

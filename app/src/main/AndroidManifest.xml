@@ -9,9 +9,16 @@
         <package android:name="com.branchphotovault" />
         <package android:name="com.phantom.ghostshift" />
         <package android:name="com.mca.neraapp" />
+        <package android:name="com.example.timestamp" />
+        <package android:name="com.anonymous.salemate" />
     </queries>
     <application android:name=".P2cApp" android:description="@string/module_description" android:label="P2C_X" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false">
-        <activity android:name=".GalleryActivity" android:exported="true" />
+        <activity android:name=".GalleryActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="com.phantom.p2cx.action.PICK_IMAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity android:name=".EditorActivity" android:exported="false" />
         <activity android:name=".UpdateActivity" android:exported="false" />
         <provider android:name=".ImageProvider" android:authorities="com.phantom.p2cx.images" android:exported="false" android:grantUriPermissions="true" />

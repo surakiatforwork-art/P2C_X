@@ -136,3 +136,12 @@ See [control center setup](control-center/SETUP-TH.md). Nicknames are confirmed 
 ### 0.9.1 stable
 
 Refined home screen and a dedicated optional updater with download progress, SHA-256 verification when supplied by GitHub, package/certificate/version checks, and Android installation confirmation. Users choose when to check, download and install. See [update publishing requirements](docs/app-updates.md).
+
+### 0.9.6 stable
+
+Adds CameraX in-memory JPEG delivery for Expo Camera / SaleMate, a caller-UID-bound
+one-use selected-image file transfer, GhostShift 1.64 callback compatibility, and
+the Timestamp Native camera bridge adapter. The gallery/edit/confirm return flow
+passed on the owner's Note 9 with SaleMate 24.0.0. Hiding tools must still allow the
+target to open the module's gallery; the gallery remains a separate activity.
+Timestamp's WebView fallback is not supported. See [release notes](docs/RELEASE-v0.9.6.md).

@@ -12,15 +12,18 @@ abstract class CaptureCallback {
 
     static CaptureCallback create(Object callback, CaptureOutput output) throws Exception {
         ClassLoader loader = callback.getClass().getClassLoader();
-        if (callback.getClass().getName().equals("j6.f")) {
+        boolean ghost164 = callback.getClass().getName().equals("l6.s");
+        if (callback.getClass().getName().equals("j6.f") || ghost164) {
             Object successFunction = field(callback, "b");
             Object errorFunction = field(callback, "a");
             File file = (File) field(callback, "c");
             Object front = field(callback, "d");
             if (!file.equals(output.file())) throw new IllegalArgumentException("GhostShift output mismatch");
             Class<?> errorClass = loader.loadClass("y.g0");
-            Method success = loader.loadClass("x6.e").getMethod("f0", Object.class, Object.class);
-            Method failure = loader.loadClass("x6.c").getMethod("o0", Object.class);
+            // Verified R8 contracts: GhostShift 1.29 and 1.64. Constructors and
+            // OnImageSavedCallback methods are removed from both shipped APKs.
+            Method success = loader.loadClass(ghost164 ? "z6.e" : "x6.e").getMethod(ghost164 ? "k0" : "f0", Object.class, Object.class);
+            Method failure = loader.loadClass(ghost164 ? "z6.c" : "x6.c").getMethod(ghost164 ? "u0" : "o0", Object.class);
             success.setAccessible(true);
             failure.setAccessible(true);
             return new CaptureCallback() {

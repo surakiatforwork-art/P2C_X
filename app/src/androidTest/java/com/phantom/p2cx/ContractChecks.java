@@ -17,7 +17,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Exercises shipped DEX contracts in an isolated loader, without opening target apps. */
 public final class ContractChecks extends Instrumentation {
     private boolean controlOnly;
-    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); controlOnly = arguments != null && "true".equals(arguments.getString("controlOnly")); start(); }
+    private boolean ghostOnly;
+    private boolean timestampOnly;
+    private boolean salemateOnly;
+    private boolean transferOnly;
+    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); controlOnly = arguments != null && "true".equals(arguments.getString("controlOnly")); ghostOnly = arguments != null && "true".equals(arguments.getString("ghostOnly")); timestampOnly = arguments != null && "true".equals(arguments.getString("timestampOnly")); salemateOnly = arguments != null && "true".equals(arguments.getString("salemateOnly")); transferOnly = arguments != null && "true".equals(arguments.getString("transferOnly")); start(); }
 
     @Override public void onStart() {
         Bundle results = new Bundle();
@@ -37,6 +41,22 @@ public final class ContractChecks extends Instrumentation {
             Bitmap decoded = Images.decode(context, shared, 256);
             check(decoded.getWidth() == 40 && decoded.getHeight() == 30, "JPEG decode");
             decoded.recycle();
+            if (transferOnly) {
+                imageTransfer(context, source, report);
+                source.delete(); results.putString("stream", "\nPASS\n" + report); finish(-1, results); return;
+            }
+            if (salemateOnly) {
+                salemate(context, shared, report);
+                source.delete(); results.putString("stream", "\nPASS\n" + report); finish(-1, results); return;
+            }
+            if (timestampOnly) {
+                timestamp(context, report);
+                source.delete(); results.putString("stream", "\nPASS\n" + report); finish(-1, results); return;
+            }
+            if (ghostOnly) {
+                ghostShift(context, shared, report);
+                source.delete(); results.putString("stream", "\nPASS\n" + report); finish(-1, results); return;
+            }
             accessPolicy(context, report);
             if (!controlOnly) modernSettings(context, report);
             editor(context, report);
@@ -401,6 +421,150 @@ public final class ContractChecks extends Instrumentation {
         report.append("Image Keeper file save, success and cancellation callbacks passed\n");
     }
 
+    private void imageTransfer(Context context, File source, StringBuilder report) throws Exception {
+        // A payload larger than a Binder transaction travels through a read descriptor,
+        // while the Activity result contains only a small Binder capability.
+        try (FileOutputStream out = new FileOutputStream(source,true)) { out.write(new byte[2*1024*1024]); }
+        Uri uri = Uri.parse("content://com.phantom.p2cx.images/"+source.getName());
+        android.content.Intent result = new android.content.Intent().setData(uri);
+        ImageTransfer.attach(context,result,context.getPackageName());
+        android.os.Parcel parcel = android.os.Parcel.obtain();
+        try {
+            result.writeToParcel(parcel,0);
+            check(!parcel.hasFileDescriptors() && parcel.dataSize()<65536,"Activity result carries no file descriptor or image bytes");
+            parcel.setDataPosition(0);result=android.content.Intent.CREATOR.createFromParcel(parcel);
+        } finally { parcel.recycle(); }
+        android.os.IBinder capability=ImageTransfer.from(result);
+        check(capability!=null,"Selected-image Binder preserved through Intent parcel");
+        long bytes=0;
+        try(java.io.InputStream in=ImageTransfer.open(context,uri,capability)){
+            byte[] buffer=new byte[65536];int count;while((count=in.read(buffer))!=-1)bytes+=count;
+        }
+        check(bytes==source.length() && bytes>2*1024*1024,"Large selected file transferred completely");
+        boolean duplicate=false;try{ImageTransfer.open(context,uri,capability);}catch(java.io.IOException expected){duplicate=true;}
+        check(duplicate,"Read capability cannot be reused");
+        boolean denied=false;
+        try{ImageTransfer.open(context,uri,ImageTransfer.token(context,uri,android.os.Process.myUid()+1));}catch(java.io.IOException expected){denied=true;}
+        check(denied,"Other UID cannot open selected file");
+        boolean invalid=false;
+        try{ImageTransfer.token(context,Uri.parse("content://com.phantom.p2cx.images/../private.xml"),android.os.Process.myUid());}catch(java.io.IOException expected){invalid=true;}
+        check(invalid,"Capability cannot expose another private path");
+        report.append("Selected-image transport: parcel-safe Binder, >2 MiB read-only transfer, one-use capability, UID isolation and path restriction passed\n");
+    }
+
+    private void salemate(Context context, Uri source, StringBuilder report) throws Exception {
+        File apk = new File(context.getFilesDir(), "salemate-base.apk");
+        check(apk.isFile(), "SaleMate base APK fixture present");
+        ClassLoader loader = new DexClassLoader(apk.getPath(), context.getCodeCacheDir().getPath(), null, context.getClassLoader());
+        Class<?> capture = loader.loadClass("androidx.camera.core.ImageCapture"), imageType = loader.loadClass("androidx.camera.core.ImageProxy");
+        int entryPoints = 0;
+        for (java.lang.reflect.Method method : capture.getDeclaredMethods()) if (MemoryCapture.supports(method)) entryPoints++;
+        check(entryPoints > 0, "SaleMate in-memory capture entry points");
+        byte[] jpeg;
+        try (java.io.InputStream input = context.getContentResolver().openInputStream(source); java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+            CaptureOutput.copy(context, source, out); jpeg = out.toByteArray();
+        }
+        MemoryCapture.Image selected = MemoryCapture.image(imageType, jpeg);
+        check((Integer)imageType.getMethod("getWidth").invoke(selected.proxy) == 40, "SaleMate proxy width");
+        check((Integer)imageType.getMethod("getHeight").invoke(selected.proxy) == 30, "SaleMate proxy height");
+        check((Integer)imageType.getMethod("getFormat").invoke(selected.proxy) == android.graphics.ImageFormat.JPEG, "SaleMate JPEG format");
+        Class<?> infoType = imageType.getMethod("getImageInfo").getReturnType();
+        Object info = imageType.getMethod("getImageInfo").invoke(selected.proxy);
+        check((Integer)infoType.getMethod("getRotationDegrees").invoke(info) == 0, "SaleMate upright image metadata");
+        infoType.getMethod("getTagBundle").invoke(info);
+        Object planes = imageType.getMethod("getPlanes").invoke(selected.proxy);
+        byte[] extracted = (byte[])loader.loadClass("expo.modules.camera.analyzers.BarcodeAnalyzerKt")
+            .getDeclaredMethod("toByteArray", planes.getClass()).invoke(null, planes);
+        check(java.util.Arrays.equals(jpeg, extracted), "Actual Expo JPEG plane extraction");
+
+        Class<?> optionsType = loader.loadClass("expo.modules.camera.PictureOptions"), promiseType = loader.loadClass("expo.modules.kotlin.Promise");
+        Object options = optionsType.getConstructor().newInstance();
+        put(options,"base64",true);
+        AtomicInteger resolved = new AtomicInteger(), rejected = new AtomicInteger(), fastEvents = new AtomicInteger();
+        Object promise = Proxy.newProxyInstance(loader, new Class<?>[]{promiseType}, (object, method, args) -> {
+            if (method.getName().equals("resolve")) { check(args[0] instanceof Bundle, "Expo normal promise result"); resolved.incrementAndGet(); }
+            if (method.getName().equals("reject")) rejected.incrementAndGet();
+            return null;
+        });
+        Class<?> delegateType = loader.loadClass("expo.modules.camera.tasks.PictureSavedDelegate");
+        Object delegate = Proxy.newProxyInstance(loader,new Class<?>[]{delegateType},(object,method,args)->{
+            if(method.getName().equals("onPictureSaved")){ Bundle event=(Bundle)args[0];check(event.getInt("id")==77 && event.getBundle("data")!=null,"Expo fast-mode event envelope");fastEvents.incrementAndGet(); }
+            return null;
+        });
+        Class<?> taskType = loader.loadClass("expo.modules.camera.tasks.ResolveTakenPicture");
+        Object task = allocate(taskType);
+        put(task,"imageData",extracted);put(task,"promise",promise);put(task,"options",options);
+        put(task,"directory",context.getCacheDir());put(task,"mirror",false);put(task,"pictureSavedDelegate",delegate);
+        java.lang.reflect.Method process = taskType.getDeclaredMethod("processImage");process.setAccessible(true);
+        java.lang.reflect.Method complete = taskType.getDeclaredMethod("onComplete",Bundle.class);complete.setAccessible(true);
+        Bundle response=(Bundle)process.invoke(task);
+        check(response!=null && response.getInt("width")==40 && response.getInt("height")==30,"Actual Expo image processing dimensions");
+        File saved = new File(Uri.parse(response.getString("uri")).getPath());
+        try {
+            check(saved.isFile() && saved.length()>0 && response.getString("base64")!=null,"Expo saved JPEG/base64 result");
+            complete.invoke(task,response);put(options,"fastMode",true);put(options,"id",77);complete.invoke(task,response);
+            check(resolved.get()==1 && fastEvents.get()==1 && rejected.get()==0,"Expo normal promise and fast event preserved");
+        } finally { saved.delete(); }
+        Object callback = allocate(loader.loadClass("expo.modules.camera.ExpoCameraView$takePicture$1"));
+        boolean boundPromise = false;
+        for (Field field : callback.getClass().getDeclaredFields()) if (promiseType.isAssignableFrom(field.getType())) {
+            field.setAccessible(true); field.set(callback, promise); boundPromise = true;
+        }
+        check(boundPromise,"Expo callback promise binding");
+        new MemoryCapture(callback).failure("Image selection cancelled");
+        check(rejected.get()==1,"Actual Expo onError propagates cancellation through promise");
+        imageType.getMethod("close").invoke(selected.proxy);imageType.getMethod("close").invoke(selected.proxy);
+        check(selected.closed(),"ImageProxy close is idempotent and releases JPEG");
+        boolean bad=false;try{MemoryCapture.image(imageType,new byte[]{1,2,3});}catch(IllegalArgumentException expected){bad=true;}
+        check(bad,"Malformed JPEG rejected");
+        report.append("SaleMate actual DEX: "+entryPoints+" in-memory entry points; ImageProxy JPEG/metadata; original Expo plane extraction, processing, cache JPEG/base64, normal promise and fast-mode event; real cancellation callback, close and invalid data passed\n");
+    }
+
+    private void timestamp(Context context, StringBuilder report) throws Exception {
+        ClassLoader loader = loader(context, TimestampHook.PACKAGE);
+        Class<?> pluginType = loader.loadClass("com.example.timestamp.NativeCameraPlugin");
+        Class<?> callType = loader.loadClass("com.getcapacitor.PluginCall"), jsonType = loader.loadClass("com.getcapacitor.JSObject");
+        pluginType.getDeclaredMethod("capture", callType);
+        Object plugin = allocate(pluginType);
+        // Supply only a Context for the real APK's JPEG processor; no camera/WebView or
+        // bridge lifecycle is started by this isolated test.
+        Object activity = allocate(loader.loadClass("androidx.appcompat.app.AppCompatActivity"));
+        Field base = android.content.ContextWrapper.class.getDeclaredField("mBase"); base.setAccessible(true); base.set(activity, context);
+        Object bridge = allocate(loader.loadClass("com.getcapacitor.Bridge")); put(bridge, "context", activity);
+        Field bridgeField = loader.loadClass("com.getcapacitor.Plugin").getDeclaredField("bridge"); bridgeField.setAccessible(true); bridgeField.set(plugin, bridge);
+        var constructor = callType.getConstructor(loader.loadClass("com.getcapacitor.MessageHandler"), String.class, String.class, String.class, jsonType);
+        for (boolean instant : new boolean[]{true, false}) {
+            org.json.JSONObject options = (org.json.JSONObject)jsonType.getConstructor().newInstance();
+            options.put("aspect", instant ? 2.0 : 1.0); options.put("mirror", !instant); options.put("instant", instant);
+            Object call = constructor.newInstance(null, "NativeCamera", "contract-test", "capture", options);
+            TimestampHook.Contract contract = new TimestampHook.Contract(plugin, call);
+            check(contract.picker().getIntExtra(TargetProfile.WIDTH, 0) == (instant ? 20000 : 10000), "Timestamp ratio recommendation");
+            Bitmap image = Bitmap.createBitmap(80, 40, Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(image); canvas.drawColor(0xff0000ee);
+            android.graphics.Paint paint = new android.graphics.Paint(); paint.setColor(0xffee0000); canvas.drawRect(0,0,40,40,paint);
+            File file = File.createTempFile("timestamp-native-", ".jpg", context.getCacheDir());
+            try {
+                try (FileOutputStream out = new FileOutputStream(file)) { Images.jpeg(image, out); } finally { image.recycle(); }
+                put(plugin, "generation", 2); // Preview lifecycle changes must not invalidate this independent reply.
+                org.json.JSONObject response = contract.prepare(file);
+                check(file.getAbsolutePath().equals(response.getString("path")), "Timestamp local JPEG reply path");
+                check(response.getInt("width") == (instant ? 80 : 40) && response.getInt("height") == 40, "Timestamp crop dimensions");
+                Bitmap decoded = android.graphics.BitmapFactory.decodeFile(file.getAbsolutePath());
+                check(decoded.getWidth() == response.getInt("width"), "Timestamp JPEG matches reply dimensions");
+                int pixel = decoded.getPixel(5,20); decoded.recycle();
+                check(instant ? android.graphics.Color.red(pixel)>150 : android.graphics.Color.blue(pixel)>150, "Timestamp mirror transform");
+                Field taking = pluginType.getDeclaredField("taking"); taking.setAccessible(true);
+                check(taking.get(plugin) == null, "Timestamp native pending capture untouched");
+            } finally { file.delete(); }
+        }
+        org.json.JSONObject bad = (org.json.JSONObject)jsonType.getConstructor().newInstance(); bad.put("aspect", -1);
+        Object badCall = constructor.newInstance(null, "NativeCamera", "bad", "capture", bad);
+        boolean rejected = false;
+        try { new TimestampHook.Contract(plugin, badCall); } catch (IllegalArgumentException expected) { rejected = true; }
+        check(rejected, "Timestamp invalid aspect rejected");
+        report.append("Timestamp actual APK: instant/quality bridge contracts, ratio hint, JPEG path/dimensions, crop/mirror, lifecycle-independent reply and invalid input passed\n");
+    }
+
     private void ghostShift(Context context, Uri source, StringBuilder report) throws Exception {
         ClassLoader loader = loader(context, "com.phantom.ghostshift");
         check(DexCaptureScanner.find(context.getPackageManager().getApplicationInfo("com.phantom.ghostshift", 0))
@@ -412,14 +576,15 @@ public final class ContractChecks extends Instrumentation {
         CaptureOutput output = new CaptureOutput(options);
         AtomicInteger saved = new AtomicInteger();
         AtomicInteger errors = new AtomicInteger();
-        Object callback = allocate(loader.loadClass("j6.f"));
-        loader.loadClass("y.f0").getDeclaredMethod("F", options.getClass(), java.util.concurrent.Executor.class, callback.getClass());
-        Object success = Proxy.newProxyInstance(loader, new Class<?>[]{loader.loadClass("x6.e")}, (proxy, method, args) -> {
+        boolean current = context.getPackageManager().getPackageInfo("com.phantom.ghostshift", 0).versionName.equals("1.64");
+        Object callback = allocate(loader.loadClass(current ? "l6.s" : "j6.f"));
+        loader.loadClass("y.f0").getDeclaredMethod(current ? "G" : "F", options.getClass(), java.util.concurrent.Executor.class, callback.getClass());
+        Object success = Proxy.newProxyInstance(loader, new Class<?>[]{loader.loadClass(current ? "z6.e" : "x6.e")}, (proxy, method, args) -> {
             check(Uri.fromFile(destination).equals(args[0]), "GhostShift result URI");
             saved.incrementAndGet();
             return null;
         });
-        Object failure = Proxy.newProxyInstance(loader, new Class<?>[]{loader.loadClass("x6.c")}, (proxy, method, args) -> {
+        Object failure = Proxy.newProxyInstance(loader, new Class<?>[]{loader.loadClass(current ? "z6.c" : "x6.c")}, (proxy, method, args) -> {
             check(loader.loadClass("y.g0").isInstance(args[0]), "GhostShift error type");
             errors.incrementAndGet();
             return null;

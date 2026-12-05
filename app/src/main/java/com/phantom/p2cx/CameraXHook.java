@@ -64,8 +64,9 @@ final class CameraXHook {
         if (capture == null) return;
         for (Method method : capture.getDeclaredMethods()) {
             Class<?>[] types = method.getParameterTypes();
-            if (method.getReturnType() != void.class || types.length != 3 || types[1] != Executor.class) continue;
-            if (name.equals("androidx.camera.core.ImageCapture") && !method.getName().equals("takePicture")) continue;
+            boolean memory = MemoryCapture.supports(method);
+            if (!memory && (method.getReturnType() != void.class || types.length != 3 || types[1] != Executor.class)) continue;
+            if (!memory && name.equals("androidx.camera.core.ImageCapture") && !method.getName().equals("takePicture")) continue;
             Hooks.method(method, new Hooks.Callback() {
                 @Override protected void before(Hooks.Call param) {
                     intercept(param);
@@ -81,21 +82,23 @@ final class CameraXHook {
         Activity owner = activity.get();
         if (owner == null || owner.isFinishing() || owner.isDestroyed()) return;
         try {
-            CaptureOutput output = new CaptureOutput(param.args[0]);
-            CaptureCallback callback = CaptureCallback.create(param.args[2], output);
-            Executor executor = (Executor) param.args[1];
+            boolean inMemory = param.args.length == 2;
+            MemoryCapture memory = inMemory ? new MemoryCapture(param.args[1]) : null;
+            CaptureOutput output = inMemory ? null : new CaptureOutput(param.args[0]);
+            CaptureCallback callback = inMemory ? null : CaptureCallback.create(param.args[2], output);
+            Executor executor = (Executor) param.args[inMemory ? 0 : 1];
             // Suppress repeated shutter events while the selected image is pending.
             if (!busy.compareAndSet(false, true)) {
                 param.setResult(null);
                 executor.execute(() -> {
-                    try { callback.failure("An image selection is already pending"); }
+                    try { if (memory != null) memory.failure("An image selection is already pending"); else callback.failure("An image selection is already pending"); }
                     catch (Exception error) { Hooks.log(error); }
                 });
                 return;
             }
             param.setResult(null);
             Context context = owner.getApplicationContext();
-            Pending pending = new Pending(context, output, callback, executor, CaptureRecommendation.attach(ActivityResults.picker(), param.thisObject));
+            Pending pending = new Pending(context, output, callback, memory, executor, CaptureRecommendation.attach(ActivityResults.picker(), param.thisObject));
             main.post(() -> pending.open(owner));
         } catch (Exception error) {
             Hooks.log("P2C_X unsupported CameraX contract: " + error);
@@ -106,17 +109,19 @@ final class CameraXHook {
         private final Context context;
         private final CaptureOutput output;
         private final CaptureCallback callback;
+        private final MemoryCapture memory;
         private final Executor executor;
         private final android.content.Intent picker;
         private final AtomicBoolean answered = new AtomicBoolean();
         private int requestCode = -1;
         private final Runnable timeout = () -> cancel("Image selection timed out");
 
-        Pending(Context context, CaptureOutput output, CaptureCallback callback, Executor executor, android.content.Intent picker) {
+        Pending(Context context, CaptureOutput output, CaptureCallback callback, MemoryCapture memory, Executor executor, android.content.Intent picker) {
             this.picker = picker;
             this.context = context;
             this.output = output;
             this.callback = callback;
+            this.memory = memory;
             this.executor = executor;
         }
 
@@ -135,25 +140,40 @@ final class CameraXHook {
                     new Thread(() -> {
                         try {
                             if (!state.enabled()) throw new java.io.IOException("P2C_X switched off");
-                            Uri saved = output.write(context, image, state::enabled);
-                            deliver("image saved", () -> callback.success(saved));
+                            if (memory != null) {
+                                MemoryCapture.Image selected = memory.prepare(context, image, selection.transfer());
+                                deliver("in-memory image delivered", () -> {
+                                    if (!state.enabled()) { selected.close(); memory.failure("Image selection cancelled"); return; }
+                                    memory.success(selected);
+                                });
+                            } else {
+                                Uri saved = output.write(context, image, state::enabled);
+                                deliver("image saved", () -> callback.success(saved));
+                            }
                         } catch (Exception | OutOfMemoryError error) {
                             Hooks.log("P2C_X image write: " + error);
-                            deliver("image write error", () -> callback.failure("Cannot save selected image: " + error.getMessage()));
+                            deliver("image write error", () -> failure("Cannot save selected image: " + error.getMessage()));
                         }
                     }, "P2CX-deliver").start();
                 });
                 main.postDelayed(timeout, 600000);
                 Hooks.log("P2C_X image selection opened: " + packageName);
-            } catch (RuntimeException error) { cancel("Cannot open P2C_X picker"); }
+            } catch (RuntimeException error) {
+                Hooks.log("P2C_X gallery launch failed: " + packageName + " " + error);
+                Hooks.log(error);
+                cancel("Cannot open P2C_X picker: " + error.getClass().getSimpleName());
+            }
         }
 
         private void cancel(String message) {
             if (!answered.compareAndSet(false, true)) return;
+            Hooks.log("P2C_X selection cancelled: " + packageName + " reason=" + message);
             results.forget(requestCode);
             main.removeCallbacks(timeout);
-            deliver("cancelled", () -> callback.failure(message));
+            deliver("cancelled", () -> failure(message));
         }
+
+        private void failure(String message) throws Exception { if (memory != null) memory.failure(message); else callback.failure(message); }
 
         private void deliver(String outcome, Completion completion) {
             Runnable action = () -> {

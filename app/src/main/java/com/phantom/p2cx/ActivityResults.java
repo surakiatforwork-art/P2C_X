@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Routes only the requests registered by this module through Android's result dispatcher. */
 final class ActivityResults {
+    static final String PICK_IMAGE = "com.phantom.p2cx.action.PICK_IMAGE";
     private final ConcurrentHashMap<Integer, Request> requests = new ConcurrentHashMap<>();
     private final AtomicInteger sequence = new AtomicInteger(0x6200);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -44,6 +45,8 @@ final class ActivityResults {
             Intent data = (Intent) arguments[dataIndex];
             return (int) arguments[resultIndex] == Activity.RESULT_OK && data != null ? data.getData() : null;
         }
+
+        android.os.IBinder transfer() { return ImageTransfer.from((Intent) arguments[dataIndex]); }
     }
 
     void install() {
@@ -90,7 +93,7 @@ final class ActivityResults {
     }
 
     static Intent picker() {
-        return new Intent().setClassName("com.phantom.p2cx", "com.phantom.p2cx.GalleryActivity");
+        return new Intent(PICK_IMAGE).setClassName("com.phantom.p2cx", "com.phantom.p2cx.GalleryActivity");
     }
 
     void forward(Selection result, int requestCode, int resultCode, Intent data) {

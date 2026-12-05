@@ -17,6 +17,7 @@ public final class CameraHook extends io.github.libxposed.api.XposedModule {
         Hooks.log("P2C_X initial remote switch: " + state.enabled());
         ActivityResults results = new ActivityResults();
         results.install();
+        if (TimestampHook.PACKAGE.equals(app.getPackageName())) new TimestampHook(state, results).install(app.getClassLoader());
         new CameraXHook(state, app.getPackageName(), results).install(app.getClassLoader());
         Hooks.all(Instrumentation.class, "execStartActivity", new Hooks.Callback() {
             @Override protected void before(Hooks.Call param) {
