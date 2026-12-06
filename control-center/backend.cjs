@@ -37,7 +37,7 @@ async function adminIdentity(req){
  const email=identity.email?.toLowerCase();if(!identity.email_verified||identity.firebase?.sign_in_provider!=='google.com'||!admins.has(email))throw new HttpError(403,'Admin required');return email;
 }
 const admin=endpoint(async(req,body)=>{
- const actor=await adminIdentity(req);if(!['getState','updateDevice','setGlobalEnabled'].includes(body.action))throw new HttpError(400,'Invalid action');
+ const actor=await adminIdentity(req);if(!['getState','updateDevice','setGlobalEnabled','setPolicy'].includes(body.action))throw new HttpError(400,'Invalid action');
  return bridge(body.action,body.payload||{},actor);
 });
 function config(req,res){res.setHeader('Cache-Control','no-store');if(req.method!=='GET')return res.status(405).end();try{const {apiKey,authDomain,projectId,appId}=JSON.parse(process.env.P2CX_FIREBASE_WEB_CONFIG);if(![apiKey,authDomain,projectId,appId].every(v=>typeof v==='string'&&v))throw Error();return res.json({apiKey,authDomain,projectId,appId});}catch{return res.status(503).json({error:'Admin login is not configured'});}}

@@ -21,17 +21,23 @@ public final class ContractChecks extends Instrumentation {
     private boolean timestampOnly;
     private boolean salemateOnly;
     private boolean transferOnly;
-    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); controlOnly = arguments != null && "true".equals(arguments.getString("controlOnly")); ghostOnly = arguments != null && "true".equals(arguments.getString("ghostOnly")); timestampOnly = arguments != null && "true".equals(arguments.getString("timestampOnly")); salemateOnly = arguments != null && "true".equals(arguments.getString("salemateOnly")); transferOnly = arguments != null && "true".equals(arguments.getString("transferOnly")); start(); }
+    private boolean policyOnly;
+    private Bundle runnerArguments;
+    @Override public void onCreate(Bundle arguments) { runnerArguments=arguments; super.onCreate(arguments); controlOnly = arguments != null && "true".equals(arguments.getString("controlOnly")); ghostOnly = arguments != null && "true".equals(arguments.getString("ghostOnly")); timestampOnly = arguments != null && "true".equals(arguments.getString("timestampOnly")); salemateOnly = arguments != null && "true".equals(arguments.getString("salemateOnly")); transferOnly = arguments != null && "true".equals(arguments.getString("transferOnly")); start(); }
 
     @Override public void onStart() {
+        policyOnly = runnerArguments != null && "true".equals(runnerArguments.getString("policyOnly"));
         Bundle results = new Bundle();
         StringBuilder report = new StringBuilder();
         android.content.SharedPreferences accessPrefs = getTargetContext().getSharedPreferences("access", 0);
         boolean hadDecision = accessPrefs.contains("decision"); String previousDecision = accessPrefs.getString("decision", "pending");
         String previousName = accessPrefs.getString("nickname", ""); boolean hadName = accessPrefs.contains("nickname");
         long previousSuccess = accessPrefs.getLong("last_success", 0);
+        boolean previousRequired=accessPrefs.getBoolean("update_required",false);
+        String previousMinimum=accessPrefs.getString("minimum_version", ""),previousChecked=accessPrefs.getString("checked_version", "");
         try {
             Context context = getTargetContext();
+            if (policyOnly) { policyUi(context, report); results.putString("stream", "\nPASS\n" + report); finish(-1,results); return; }
             File source = new File(context.getCacheDir(), UUID.randomUUID() + ".jpg");
             Bitmap bitmap = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888);
             bitmap.eraseColor(0xffb34e20);
@@ -75,11 +81,48 @@ public final class ContractChecks extends Instrumentation {
             var edit = accessPrefs.edit();
             if (hadDecision) edit.putString("decision", previousDecision); else edit.remove("decision");
             if (hadName) edit.putString("nickname", previousName); else edit.remove("nickname");
-            edit.putLong("last_success", previousSuccess).commit(); ModuleSettings.accessChanged(getTargetContext());
+            edit.putBoolean("update_required",previousRequired).putString("minimum_version",previousMinimum).putString("checked_version",previousChecked).putLong("last_success", previousSuccess).commit(); ModuleSettings.accessChanged(getTargetContext());
         }
     }
 
+    private void policyUi(Context context,StringBuilder report) throws Exception {
+        var prefs=RemoteAccess.prefs(context);boolean named=prefs.getBoolean("nickname_set",false);
+        prefs.edit().putBoolean("nickname_set",false).commit();
+        android.app.Activity activity=null;
+        try {
+            activity=startActivitySync(new android.content.Intent(context,MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            var view=activity;
+            var outdated=new org.json.JSONObject().put("enabled",true).put("allowed",false).put("deviceStatus","blocked").put("nickname","QA").put("updateRequired",true).put("minimumVersion","0.9.8");
+            refreshPolicyUi(context,view,outdated); waitForIdleSync();
+            Field gate=MainActivity.class.getDeclaredField("updateGate");gate.setAccessible(true);
+            Field usage=MainActivity.class.getDeclaredField("usage");usage.setAccessible(true);
+            check(((android.view.View)gate.get(view)).getVisibility()==android.view.View.VISIBLE,"Outdated screen visible");
+            check(((android.view.View)usage.get(view)).getVisibility()==android.view.View.GONE,"Module controls hidden below minimum");
+            var approved=new org.json.JSONObject().put("enabled",true).put("allowed",true).put("deviceStatus","approved").put("nickname","QA");
+            refreshPolicyUi(context,view,approved);waitForIdleSync();
+            check(((android.view.View)gate.get(view)).getVisibility()==android.view.View.GONE,"Upgrade approval clears update screen");
+            check(((android.view.View)usage.get(view)).getVisibility()==android.view.View.VISIBLE,"Module controls restored");
+            report.append("Minimum-version screen, hidden module controls and upgrade recovery passed\n");
+        }finally{if(activity!=null){var view=activity;runOnMainSync(view::finish);}prefs.edit().putBoolean("nickname_set",named).commit();}
+    }
+
+    private void refreshPolicyUi(Context context,android.app.Activity activity,org.json.JSONObject response)throws Exception {
+        var render=MainActivity.class.getDeclaredMethod("renderAccess");render.setAccessible(true);
+        runOnMainSync(()->{check(RemoteAccess.applyDecision(context,response),"Policy response accepted");try{render.invoke(activity);}catch(Exception e){throw new AssertionError(e);}});
+    }
+
     private void accessPolicy(Context context, StringBuilder report) throws Exception {
+        var prefs = RemoteAccess.prefs(context);
+        boolean hadToken = prefs.contains("token"); String savedToken = prefs.getString("token", "");
+        try {
+            prefs.edit().remove("token").commit();
+            check(RemoteAccess.retryDelay(context) == 15000, "Unregistered device retries after 15 seconds");
+            prefs.edit().putString("token", "test-enrolled").commit();
+            long delay = RemoteAccess.retryDelay(context);
+            check(delay >= 720000 && delay <= 1080000, "Enrolled device retains normal check interval");
+        } finally {
+            if (hadToken) prefs.edit().putString("token", savedToken).commit(); else prefs.edit().remove("token").commit();
+        }
         org.json.JSONObject approved = new org.json.JSONObject().put("enabled", true).put("allowed", true).put("deviceStatus", "approved").put("nickname", "QA");
         check(RemoteAccess.applyDecision(context, approved) && RemoteAccess.allowed(context), "Explicit approval applied");
         check(!RemoteAccess.applyDecision(context, null) && RemoteAccess.allowed(context), "Network failure preserves approved decision");
@@ -89,7 +132,13 @@ public final class ContractChecks extends Instrumentation {
         ModuleSettings.setEnabled(context, true);
         check(!context.getSharedPreferences("access", 0).getString("decision", "").equals("approved"), "User switch cannot approve license");
         check(!RemoteAccess.applyDecision(context, null), "Failed request is not a new decision");
+        org.json.JSONObject outdated = new org.json.JSONObject().put("enabled",true).put("allowed",false).put("deviceStatus","blocked").put("nickname","QA").put("updateRequired",true).put("minimumVersion","0.9.8");
+        check(RemoteAccess.applyDecision(context,outdated)&&RemoteAccess.updateRequired(context)&&!RemoteAccess.allowed(context),"Minimum-version gate denies module use");
+        check(!RemoteAccess.applyDecision(context,null)&&RemoteAccess.updateRequired(context),"Offline response retains known version gate");
+        org.json.JSONObject contradictory = new org.json.JSONObject(approved.toString()).put("updateRequired",true).put("minimumVersion","0.9.8");
+        check(!RemoteAccess.applyDecision(context,contradictory)&&!RemoteAccess.allowed(context),"Contradictory version gate rejected");
         RemoteAccess.applyDecision(context, approved);
+        check(!RemoteAccess.updateRequired(context)&&RemoteAccess.allowed(context),"Valid approval clears version gate");
         report.append("Permission approval, suspension, switch separation, offline and malformed-response retention passed\n");
     }
 

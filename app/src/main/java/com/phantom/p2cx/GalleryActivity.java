@@ -115,8 +115,28 @@ public final class GalleryActivity extends Activity {
         ArrayList<String> ids = new ArrayList<>(), names = new ArrayList<>();
         ids.add(""); names.add("\u0e23\u0e39\u0e1b\u0e20\u0e32\u0e1e\u0e17\u0e31\u0e49\u0e07\u0e2b\u0e21\u0e14");
         for (Map.Entry<String, String> entry : albums.entrySet()) { ids.add(entry.getKey()); names.add(entry.getValue()); }
-        new AlertDialog.Builder(this).setTitle("\u0e2d\u0e31\u0e25\u0e1a\u0e31\u0e49\u0e21").setSingleChoiceItems(names.toArray(new String[0]), ids.indexOf(albumId),
-            (dialog, which) -> { selectAlbum(ids.get(which)); dialog.dismiss(); }).setNegativeButton("\u0e22\u0e01\u0e40\u0e25\u0e34\u0e01", null).show();
+        Dialogs chooser = new Dialogs(this, "เลือกอัลบั้ม", android.R.drawable.ic_menu_gallery);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout rows = new LinearLayout(this); rows.setOrientation(LinearLayout.VERTICAL); scroll.addView(rows);
+        int height = Math.min(Ui.dp(this, 360), Math.max(Ui.dp(this, 72), ids.size() * Ui.dp(this, 76)));
+        chooser.content.addView(scroll, new LinearLayout.LayoutParams(-1, height));
+        for (int i=0; i<ids.size(); i++) {
+            String id=ids.get(i); LinearLayout row=Ui.row(this);
+            row.setPadding(Ui.dp(this,8),Ui.dp(this,10),Ui.dp(this,8),Ui.dp(this,10));
+            row.setBackground(Ui.background(this,id.equals(albumId)?Ui.SECONDARY:Ui.SURFACE,id.equals(albumId)));
+            ImageView preview=new ImageView(this); preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            preview.setImageResource(android.R.drawable.ic_menu_gallery); preview.setBackground(Ui.background(this,Ui.SECONDARY,false)); preview.setClipToOutline(true);
+            row.addView(preview,new LinearLayout.LayoutParams(Ui.dp(this,48),Ui.dp(this,48))); Ui.space(row,12);
+            int count=0; Uri first=null;
+            for(Photo photo:photos)if(id.isEmpty()||id.equals(photo.album)){count++;if(first==null)first=photo.uri;}
+            LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);
+            labels.addView(Ui.text(this,names.get(i),14));TextView number=Ui.text(this,count+" รูป",12);number.setTextColor(Ui.MUTED);labels.addView(number);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            TextView check=Ui.text(this,id.equals(albumId)?"✓":"○",20);check.setTextColor(Ui.ACCENT);row.addView(check);
+            row.setOnClickListener(v->{selectAlbum(id);chooser.dialog.dismiss();});
+            LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(-1,-2);rp.topMargin=Ui.dp(this,6);rows.addView(row,rp);
+            if(first!=null){Uri uri=first;workers.execute(()->{try{Bitmap bitmap=Images.decode(this,uri,128);runOnUiThread(()->{if(!isDestroyed()&&chooser.dialog.isShowing())preview.setImageBitmap(bitmap);});}catch(Exception ignored){}});}
+        }
+        chooser.actions("ยกเลิก",null,null);chooser.show();
     }
     private void load() {
         int token = ++generation;

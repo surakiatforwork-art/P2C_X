@@ -115,7 +115,24 @@ function nickname_(value){
 function writeDevice_(sheet,d){sheet.getRange(d.row,1,1,DEVICE_HEADERS.length).setValues([DEVICE_HEADERS.map(k=>typeof d[k]==='string'?sheetText_(d[k]):d[k]??'')]);}
 function decision_(d){
  if(!STATUSES.includes(d.status))throw Error('Invalid device status');
- const enabled=global_();return {enabled,allowed:enabled&&d.status==='approved',deviceStatus:d.status,nickname:String(d.nickname)};
+ const enabled=global_(),policy=policy_(),updateRequired=below_(d.version,policy.minimumVersion);
+ return {enabled,allowed:enabled&&d.status==='approved'&&!updateRequired,deviceStatus:updateRequired?'blocked':d.status,
+  accountStatus:d.status,nickname:String(d.nickname),updateRequired,minimumVersion:policy.minimumVersion};
+}
+function version_(value){return typeof value==='string'&&/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)&&value.length<=30;}
+function below_(version,minimum){
+ if(minimum==='0.0.0')return false;
+ if(typeof version!=='string'||!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version))return true;
+ const a=version.split('-')[0].split('.').map(Number),b=minimum.split('.').map(Number);
+ for(let i=0;i<3;i++){if(a[i]!==b[i])return a[i]<b[i];}
+ return version.includes('-');
+}
+function policy_(){
+ const rows=table_('Settings',['key','value']).getDataRange().getValues();
+ const min=rows.find(r=>r[0]==='minimumVersion'),auto=rows.find(r=>r[0]==='autoApprove');
+ const minimumVersion=min?String(min[1]):'0.0.0';
+ if(!version_(minimumVersion)||auto&&![true,false,'true','false'].includes(auto[1]))throw Error('Invalid policy');
+ return {minimumVersion,autoApprove:!auto||auto[1]===true||auto[1]==='true'};
 }
 function usage_(id,usage){
  if(!Array.isArray(usage)||!usage.length)return;
@@ -150,12 +167,13 @@ function handle_(request){
    if(!/^[a-f0-9]{64}$/.test(p.rateKey))throw Error('Missing rate key');
    const key='registration:'+p.rateKey+':'+Math.floor(now/3600000);const count=Number(cache.get(key))||0;
    if(count>=30)return {status:429,error:'Please retry later'};cache.put(key,String(count+1),3600);
-   d={deviceId:p.deviceId,nickname:name,status:'approved',notes:'',firstSeen:now,lastSeen:0,updatedAt:now,updatedBy:'AUTO',row:sheet.getLastRow()+1};
+   const auto=policy_().autoApprove;
+   d={deviceId:p.deviceId,nickname:name,status:auto?'approved':'pending',notes:'',firstSeen:now,lastSeen:0,updatedAt:now,updatedBy:'AUTO',row:sheet.getLastRow()+1};
    devices.push(d);
-   table_('AuditLogs',['time','actor','action','target','value']).appendRow([now,'AUTO','autoApprove',d.deviceId,'new registration']);
+   table_('AuditLogs',['time','actor','action','target','value']).appendRow([now,'AUTO',auto?'autoApprove':'register',d.deviceId,'new registration']);
   }
   // Approve previous waiting registrations too; never reset an admin block.
-  if(d.status==='pending'){
+  if(d.status==='pending'&&policy_().autoApprove){
    d.status='approved';d.updatedAt=now;d.updatedBy='AUTO';writeDevice_(sheet,d);
    table_('AuditLogs',['time','actor','action','target','value']).appendRow([now,'AUTO','autoApprove',d.deviceId,'pending registration']);
   }
@@ -176,6 +194,14 @@ function handle_(request){
   if(typeof p.enabled!=='boolean')throw Error('Invalid status');
   const settings=table_('Settings',['key','value']),row=settings.getDataRange().getValues().findIndex(r=>r[0]==='enabled')+1;
   settings.getRange(row,2).setValue(String(p.enabled));cache.put('globalEnabled',String(p.enabled),300);log.appendRow([now,request.actor,action,'ALL',String(p.enabled)]);
+ }else if(action==='setPolicy'){
+  if(!version_(p.minimumVersion)||typeof p.autoApprove!=='boolean')throw Error('Invalid policy');
+  const settings=table_('Settings',['key','value']);
+  for(const key of ['minimumVersion','autoApprove']){
+   const row=settings.getDataRange().getValues().findIndex(r=>r[0]===key)+1;
+   if(row)settings.getRange(row,2).setValue(String(p[key]));else settings.appendRow([key,String(p[key])]);
+  }
+  log.appendRow([now,request.actor,action,'ALL',JSON.stringify({minimumVersion:p.minimumVersion,autoApprove:p.autoApprove})]);
  }else if(action!=='getState')throw Error('Invalid action');
  const selected=devices.slice().sort((a,b)=>b.lastSeen-a.lastSeen);
  const search=text_(p.search,80).toLowerCase();const filtered=search?selected.filter(d=>[d.deviceId,d.nickname,d.model,d.notes].some(v=>String(v).toLowerCase().includes(search))):selected;
@@ -183,5 +209,5 @@ function handle_(request){
  const day=new Date(now+7*3600000).toISOString().slice(0,10);
  const usageRows=table_('UsageDaily',['day','deviceId','opens','confirmed','updatedAt']).getDataRange().getValues().slice(1).filter(r=>r[0]===day);
  const usage=new Map(usageRows.map(r=>[r[1],{opensToday:Number(r[2])||0,confirmedToday:Number(r[3])||0}]));
- return {state:{enabled:global_(),counts:{opensToday:usageRows.reduce((n,r)=>n+(Number(r[2])||0),0),confirmedToday:usageRows.reduce((n,r)=>n+(Number(r[3])||0),0),total:devices.length,pending:devices.filter(d=>d.status==='pending').length,approved:devices.filter(d=>d.status==='approved').length,blocked:devices.filter(d=>d.status==='blocked').length,active:devices.filter(d=>d.lastSeen>=now-86400000).length},devices:filtered.slice(0,200).map(({row,...d})=>({...d,...(usage.get(d.deviceId)||{opensToday:0,confirmedToday:0})})),audit}};
+ return {state:{enabled:global_(),policy:policy_(),versions:[...new Set(['0.9.7',...devices.map(d=>d.version).filter(version_)])].sort((a,b)=>below_(a,b)?1:below_(b,a)?-1:0),counts:{opensToday:usageRows.reduce((n,r)=>n+(Number(r[2])||0),0),confirmedToday:usageRows.reduce((n,r)=>n+(Number(r[3])||0),0),total:devices.length,pending:devices.filter(d=>d.status==='pending').length,approved:devices.filter(d=>d.status==='approved').length,blocked:devices.filter(d=>d.status==='blocked').length,active:devices.filter(d=>d.lastSeen>=now-86400000).length},devices:filtered.slice(0,200).map(({row,...d})=>({...d,...(usage.get(d.deviceId)||{opensToday:0,confirmedToday:0})})),audit}};
 }

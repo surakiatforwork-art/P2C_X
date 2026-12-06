@@ -4,6 +4,12 @@
 
 An LSPosed/Xposed module for testing Android camera capture flows with user-selected images. Includes an image-only gallery and a minimal crop, mirror and resize editor.
 
+## Stable v0.9.7
+
+The app now groups account, capture controls, settings and updates into separate cards. App-owned dialogs share the light/dark theme. The [admin console](https://p2cx-control.vercel.app/admin/) has a policy page for the minimum permitted version and automatic/manual registration approval. Saving a minimum version denies module use below that version on the next successful access check; existing account approvals and blocks are preserved. No minimum is imposed by default.
+
+Normal access checks run every 12–18 minutes while the module app is running. Offline devices retain the last valid decision. Releases without registration/access checks, such as 0.6.0, cannot receive server policy. v0.9.1–v0.9.6 receive a compatible denied decision; v0.9.7 additionally displays the update requirement. See [release notes](docs/RELEASE-v0.9.7.md).
+
 ## Features
 
 - Replace activity-based camera intents and supported CameraX file captures with image selection.
@@ -34,7 +40,7 @@ A Quick Settings tile can be added for switching the module on/off. Initial setu
 | CameraX file, MediaStore and output-stream capture | JPEG written and capture callback delivered |
 | Obfuscated CameraX | DEX marker discovery and reflected method/callback inspection |
 | Optimized callback layouts | Adapters checked against GhostShift 1.29 and Nera 2691.1.0 |
-| CameraX in-memory capture/analysis | Not implemented |
+| CameraX in-memory JPEG capture | Expo/SaleMate adapter; analysis and live video are not supported |
 | Direct Camera2, legacy Camera, native camera and live video | Not implemented |
 
 Compatibility depends on the camera implementation and optimizer settings. This release does not claim support for every app. Only apply the module to apps and test environments you are authorized to test.
@@ -65,7 +71,7 @@ Linux/macOS:
 
 APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-The current prerelease is a debug-signed test build. Build and sign with your own release key for a separate production distribution.
+Stable APKs are non-debuggable release builds. The existing distribution certificate is retained for installation over earlier versions. A separate distribution should use its own protected release key; changing the certificate prevents in-place updates of existing installations.
 
 ## Verification
 

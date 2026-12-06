@@ -23,15 +23,34 @@ final class RemoteAccess {
     static boolean configured() { return !BuildConfig.CONTROL_URL.isEmpty(); }
     static String nickname(Context c) { return prefs(c).getString("nickname", ""); }
     static boolean named(Context c) { return prefs(c).getBoolean("nickname_set", false); }
-    static boolean allowed(Context c) { return !configured() || "approved".equals(prefs(c).getString("decision", "pending")); }
+    static boolean updateRequired(Context c) { return prefs(c).getBoolean("update_required", false); }
+    static String minimumVersion(Context c) { return prefs(c).getString("minimum_version", ""); }
+    static boolean checking() { return checking; }
+    static long retryDelay(Context c) { return prefs(c).getString("token", "").isEmpty() ? 15000 : interval(); }
+    private static String failure(Exception error) {
+        if (error instanceof UnknownHostException) return "ค้นหาเซิร์ฟเวอร์ไม่สำเร็จ ตรวจอินเทอร์เน็ตหรือ DNS";
+        if (error instanceof SocketTimeoutException) return "เซิร์ฟเวอร์ตอบกลับช้า ระบบจะลองใหม่";
+        if (error instanceof javax.net.ssl.SSLException) return "เชื่อมต่อแบบปลอดภัยไม่สำเร็จ ตรวจวันเวลาเครื่องและเครือข่าย";
+        if (error instanceof ServiceError service) return "เซิร์ฟเวอร์ตอบกลับ HTTP " + service.code + " ระบบจะลองใหม่";
+        return "เชื่อมต่อระบบสิทธิ์ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วกดตรวจสิทธิ์อีกครั้ง";
+    }
+    private static final class ServiceError extends IOException {
+        final int code;
+        ServiceError(int code) { super("HTTP " + code); this.code = code; }
+    }
+    static boolean allowed(Context c) { return !configured() || !updateRequired(c) && "approved".equals(prefs(c).getString("decision", "pending")); }
     static String status(Context c) {
+        if (updateRequired(c)) return "ต้องอัปเดตเป็น " + minimumVersion(c) + " ขึ้นไป";
+        if (checking) return "กำลังเชื่อมต่อเพื่อตรวจสิทธิ์…";
+        String error = prefs(c).getString("last_error", "");
+        if (!error.isEmpty()) return error;
         if (!configured()) return "ยังไม่ได้เชื่อมต่อระบบสิทธิ์";
         if (!named(c)) return "ตั้งชื่อเล่นเพื่อลงทะเบียนครั้งแรก";
         return switch (prefs(c).getString("decision", "pending")) {
             case "approved" -> "อนุมัติแล้ว · พร้อมใช้งาน";
             case "blocked" -> "เครื่องนี้ถูกระงับสิทธิ์ · ติดต่อแอดมิน";
             case "global" -> "ระบบปิดให้บริการชั่วคราว";
-            default -> prefs(c).getString("token", "").isEmpty() ? "รอเชื่อมต่อเพื่อลงทะเบียนอัตโนมัติ" : "ลงทะเบียนแล้ว · กดตรวจสิทธิ์เพื่อรับสิทธิ์อัตโนมัติ";
+            default -> prefs(c).getString("token", "").isEmpty() ? "รอเชื่อมต่อเพื่อลงทะเบียนอัตโนมัติ" : "ลงทะเบียนแล้ว · รอแอดมินอนุมัติ";
         };
     }
     static void observe(Runnable callback) { observers.add(callback); main.post(callback); }
@@ -54,19 +73,24 @@ final class RemoteAccess {
         if (Looper.myLooper() != Looper.getMainLooper()) { main.post(() -> check(context, done)); return; }
         if (!configured() || !named(context)) { if (done != null) done.accept(false); return; }
         long now = System.currentTimeMillis(), next = prefs(context).getLong("next", 0);
-        if (done == null && !checking && next > now && next - now <= 1080000) { schedule(context); return; }
+        if (done == null && !checking && BuildConfig.VERSION_NAME.equals(prefs(context).getString("checked_version", "")) && next > now && next - now <= 1080000) { schedule(context); return; }
         if (done != null) callbacks.add(done);
         if (checking) return;
         checking = true;
+        for (Runnable observer : observers) main.post(observer);
         Context app = context.getApplicationContext();
-        prefs(app).edit().putLong("next", now + interval()).apply();
+        prefs(app).edit().putLong("next", now + retryDelay(app)).apply();
         new Thread(() -> {
             JSONObject result = null;
-            try { result = fetch(app); } catch (Exception ignored) { }
+            String problem = "";
+            try { result = fetch(app); } catch (Exception error) { problem = failure(error); }
             JSONObject response = result;
+            String errorMessage = problem;
             main.post(() -> {
                 checking = false;
                 boolean accepted = applyDecision(app, response);
+                prefs(app).edit().putString("last_error", accepted ? "" : errorMessage.isEmpty() ? "ระบบตอบกลับไม่สมบูรณ์ กรุณาลองตรวจสิทธิ์อีกครั้ง" : errorMessage)
+                    .putLong("next", System.currentTimeMillis() + retryDelay(app)).apply();
                 for (Runnable observer : observers) main.post(observer);
                 List<java.util.function.Consumer<Boolean>> waiting = List.copyOf(callbacks); callbacks.clear();
                 for (var callback : waiting) callback.accept(accepted);
@@ -80,8 +104,11 @@ final class RemoteAccess {
         if (!(response.opt("enabled") instanceof Boolean enabled) || !(response.opt("allowed") instanceof Boolean allowed)
             || !List.of("approved", "pending", "blocked").contains(status) || nickname.isBlank()
             || allowed != (enabled && "approved".equals(status))) return false;
+        if (response.has("updateRequired") && !(response.opt("updateRequired") instanceof Boolean)) return false;
+        if (response.optBoolean("updateRequired", false) && (!"blocked".equals(status) || !response.optString("minimumVersion").matches("\\d+\\.\\d+\\.\\d+"))) return false;
         prefs(app).edit().putString("decision", enabled ? status : "global").putString("nickname", nickname)
-            .putLong("last_success", System.currentTimeMillis()).apply();
+            .putBoolean("update_required", response.optBoolean("updateRequired", false)).putString("minimum_version", response.optString("minimumVersion"))
+            .putString("checked_version", BuildConfig.VERSION_NAME).putLong("last_success", System.currentTimeMillis()).apply();
         ModuleSettings.accessChanged(app); return true;
     }
 
@@ -115,7 +142,7 @@ final class RemoteAccess {
                 try (OutputStream out = connection.getOutputStream()) { out.write(body); }
                 int code = connection.getResponseCode();
                 if (code == 401 && !register) { token = ""; prefs(c).edit().remove("token").apply(); continue; }
-                if (code != 200) throw new IOException("Service unavailable");
+                if (code != 200) throw new ServiceError(code);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 try (InputStream in = connection.getInputStream()) {
                     byte[] buffer = new byte[1024]; int read;

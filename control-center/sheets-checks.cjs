@@ -81,3 +81,30 @@ assert.equal(tables.get('UsageDaily').getLastRow(),2,'usage retry is idempotent'
 assert.equal(tables.get('UsageDaily').getRange(2,4).getValues()[0][0],2);
 assert.equal(request('getState',{},admin).state.devices.find(d=>d.deviceId===id).nickname,'Admin edit');
 console.log('PASS: automatic approval, pending migration/cache, preserved notes, immutable app name, admin rename, block persistence, global switch, auth, usage deduplication');
+
+assert.equal(request('setPolicy',{minimumVersion:'0.9.7',autoApprove:false},'outsider@example.com').status,403);
+assert.equal(request('setPolicy',{minimumVersion:'bad',autoApprove:false},admin).ok,false);
+let policy=request('setPolicy',{minimumVersion:'0.9.7',autoApprove:false},admin).state.policy;
+assert.equal(policy.minimumVersion,'0.9.7');assert.equal(policy.autoApprove,false);
+const manualId='e'.repeat(64);
+let manual=request('access',{type:'register',deviceId:manualId,nickname:'Manual',version:'0.9.7',rateKey});
+assert.equal(manual.deviceStatus,'pending');assert.equal(manual.allowed,false);assert.equal(manual.updateRequired,false);
+assert.equal(request('access',{type:'checkin',deviceId:manualId,version:'0.9.7'}).deviceStatus,'pending');
+request('updateDevice',{deviceId:manualId,nickname:'Manual',status:'approved',notes:''},admin);
+assert.equal(request('access',{type:'checkin',deviceId:manualId,version:'0.9.7'}).allowed,true);
+let old=request('access',{type:'checkin',deviceId:manualId,version:'0.9.6'});
+assert.equal(old.allowed,false);assert.equal(old.deviceStatus,'blocked');assert.equal(old.accountStatus,'approved');assert.equal(old.updateRequired,true);
+assert.equal(request('getState',{},admin).state.devices.find(d=>d.deviceId===manualId).status,'approved','version gate does not suspend account');
+assert.equal(request('access',{type:'checkin',deviceId:manualId,version:'0.9.10'}).allowed,true,'numeric version comparison');
+assert.equal(request('access',{type:'checkin',deviceId:manualId,version:'0.9.7-network-test'}).allowed,false,'prerelease below stable');
+assert.equal(request('access',{type:'checkin',deviceId:manualId,version:'invalid'}).allowed,false);
+request('access',{type:'checkin',deviceId:manualId,version:'0.9.7'}); // Populate cache.
+request('setPolicy',{minimumVersion:'0.9.8',autoApprove:false},admin);
+assert.equal(request('access',{type:'checkin',deviceId:manualId,version:'0.9.7'}).allowed,false,'cached device uses current policy');
+request('setPolicy',{minimumVersion:'0.9.7',autoApprove:false},admin);
+assert.equal(request('access',{type:'checkin',deviceId:manualId,version:'0.9.7'}).allowed,true,'relaxed minimum restores account');
+request('updateDevice',{deviceId:manualId,nickname:'Manual',status:'pending',notes:''},admin);
+request('setPolicy',{minimumVersion:'0.0.0',autoApprove:true},admin);
+assert.equal(request('access',{type:'checkin',deviceId:manualId,version:'0.9.7'}).allowed,true,'enabling auto approves pending');
+assert.equal(request('access',{type:'checkin',deviceId:id,version:'0.9.7'}).allowed,false,'policy never clears explicit block');
+console.log('PASS: manual approval, policy authorization/validation, minimum version, cached policy refresh, numeric versions, prerelease rejection, upgrade recovery and block retention');
