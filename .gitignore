@@ -8,6 +8,7 @@ local.properties
 *.apk
 *.zip
 *.log
+artifacts/
 .DS_Store
 
 node_modules/

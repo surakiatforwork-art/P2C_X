@@ -18,6 +18,7 @@ final class ModuleSettings {
     private static SharedPreferences preferences(Context context) { return context.getSharedPreferences("state", Context.MODE_PRIVATE); }
     static synchronized boolean shared(Context context) { return ready; }
     static synchronized String status() { return connection; }
+    static synchronized XposedService scopeService() { return service; }
     static void observe(Runnable listener) { listeners.add(listener); main.post(listener); }
     static void unobserve(Runnable listener) { listeners.remove(listener); }
     private static void changed() { for (Runnable listener : listeners) main.post(listener); }
@@ -31,7 +32,11 @@ final class ModuleSettings {
         if (service == null) { ready = false; return false; }
         try {
             SharedPreferences local = preferences(context);
-            boolean committed = service.getRemotePreferences("state").edit()
+            SharedPreferences remote=service.getRemotePreferences("state");
+            SharedPreferences.Editor update=remote.edit();
+            for(String key:remote.getAll().keySet())if(RouteProfiles.key(key))update.remove(key);
+            for(var entry:local.getAll().entrySet())if(RouteProfiles.key(entry.getKey())&&entry.getValue() instanceof String&&RouteProfiles.valid((String)entry.getValue()))update.putString(entry.getKey(),(String)entry.getValue());
+            boolean committed = update
                 .putBoolean("configured", true)
                 .putBoolean("license_allowed", RemoteAccess.allowed(context))
                 .putBoolean("enabled", local.getBoolean("enabled", true))

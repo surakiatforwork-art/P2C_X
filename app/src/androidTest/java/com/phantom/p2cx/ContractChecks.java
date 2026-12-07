@@ -31,12 +31,25 @@ public final class ContractChecks extends Instrumentation {
         StringBuilder report = new StringBuilder();
         android.content.SharedPreferences accessPrefs = getTargetContext().getSharedPreferences("access", 0);
         boolean hadDecision = accessPrefs.contains("decision"); String previousDecision = accessPrefs.getString("decision", "pending");
+        boolean hadNameFlag=accessPrefs.contains("nickname_set"),previousNameFlag=accessPrefs.getBoolean("nickname_set",false);
         String previousName = accessPrefs.getString("nickname", ""); boolean hadName = accessPrefs.contains("nickname");
         long previousSuccess = accessPrefs.getLong("last_success", 0);
         boolean previousRequired=accessPrefs.getBoolean("update_required",false);
         String previousMinimum=accessPrefs.getString("minimum_version", ""),previousChecked=accessPrefs.getString("checked_version", "");
         try {
             Context context = getTargetContext();
+            if(runnerArguments!=null&&"true".equals(runnerArguments.getString("stableUiOnly"))){StableUiChecks.run(this,context,report);results.putString("stream","\nPASS\n"+report);finish(-1,results);return;}
+            if(runnerArguments!=null&&"true".equals(runnerArguments.getString("greetingUiOnly"))){GreetingChecks.ui(this,context,report);results.putString("stream","\nPASS\n"+report);finish(-1,results);return;}
+            if(runnerArguments!=null&&"true".equals(runnerArguments.getString("greetingOnly"))){GreetingChecks.run(context,report);results.putString("stream","\nPASS\n"+report);finish(-1,results);return;}
+            if(runnerArguments!=null&&"true".equals(runnerArguments.getString("ghost173Only"))){Ghost173Checks.run(context,getContext(),report);results.putString("stream","\nPASS\n"+report);finish(-1,results);return;}
+            if(runnerArguments!=null&&"true".equals(runnerArguments.getString("manualOnly"))){ManualRouteChecks.run(context,report);results.putString("stream","\nPASS\n"+report);finish(-1,results);return;}
+            if(runnerArguments!=null&&"true".equals(runnerArguments.getString("restartOnly"))){RestartChecks.run(report);results.putString("stream","\nPASS\n"+report);finish(-1,results);return;}
+            for(String fixtureName:new String[]{"salemate-base.apk","com.branchphotovault.apk","com.phantom.ghostshift.apk","com.mca.neraapp.apk"}){
+                File localFixture=new File(context.getFilesDir(),fixtureName);
+                if(!localFixture.isFile())try(java.io.InputStream input=getContext().getAssets().open(fixtureName);FileOutputStream output=new FileOutputStream(localFixture)){localFixture.setReadOnly();byte[] buffer=new byte[65536];int count;while((count=input.read(buffer))!=-1)output.write(buffer,0,count);}catch(java.io.IOException optional){localFixture.delete();}
+            }
+            if (runnerArguments != null && "true".equals(runnerArguments.getString("betaOnly"))) { BetaContractChecks.run(context, report); results.putString("stream", "\nPASS\n"+report); finish(-1,results); return; }
+            if (runnerArguments != null && "true".equals(runnerArguments.getString("preparedOnly"))) { PreparedCaptureChecks.run(context, report); results.putString("stream", "\nPASS\n"+report); finish(-1,results); return; }
             if (policyOnly) { policyUi(context, report); results.putString("stream", "\nPASS\n" + report); finish(-1,results); return; }
             File source = new File(context.getCacheDir(), UUID.randomUUID() + ".jpg");
             Bitmap bitmap = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888);
@@ -47,6 +60,7 @@ public final class ContractChecks extends Instrumentation {
             Bitmap decoded = Images.decode(context, shared, 256);
             check(decoded.getWidth() == 40 && decoded.getHeight() == 30, "JPEG decode");
             decoded.recycle();
+            if(runnerArguments!=null&&"true".equals(runnerArguments.getString("targetsOnly"))){imageKeeper(context,shared,report);ghostShift(context,shared,report);nera(context,shared,report);source.delete();results.putString("stream","\nPASS\n"+report);finish(-1,results);return;}
             if (transferOnly) {
                 imageTransfer(context, source, report);
                 source.delete(); results.putString("stream", "\nPASS\n" + report); finish(-1, results); return;
@@ -79,6 +93,7 @@ public final class ContractChecks extends Instrumentation {
             finish(0, results);
         } finally {
             var edit = accessPrefs.edit();
+            if(hadNameFlag)edit.putBoolean("nickname_set",previousNameFlag);else edit.remove("nickname_set");
             if (hadDecision) edit.putString("decision", previousDecision); else edit.remove("decision");
             if (hadName) edit.putString("nickname", previousName); else edit.remove("nickname");
             edit.putBoolean("update_required",previousRequired).putString("minimum_version",previousMinimum).putString("checked_version",previousChecked).putLong("last_success", previousSuccess).commit(); ModuleSettings.accessChanged(getTargetContext());
@@ -413,7 +428,7 @@ public final class ContractChecks extends Instrumentation {
         int pixel = output.getPixel(12, 12);
         check(output.getWidth() == 24 && output.getHeight() == 24 && android.graphics.Color.blue(pixel) > 200 && android.graphics.Color.red(pixel) < 50, "Mirror then crop and resize");
         output.recycle();
-        Uri shared = Uri.parse("content://com.phantom.p2cx.images/" + rendered.getName());
+        Uri shared = Uri.parse("content://"+ModuleIdentity.IMAGE_AUTHORITY+"/" + rendered.getName());
         try (java.io.InputStream stream = context.getContentResolver().openInputStream(shared)) { check(stream != null && stream.read() == 255, "Provider reads exported JPEG"); }
         state.width = 0;
         try { EditorRenderer.render(context, Uri.fromFile(source), state, 80, 40); throw new AssertionError("Zero size accepted"); }
@@ -445,7 +460,7 @@ public final class ContractChecks extends Instrumentation {
 
     private void imageKeeper(Context context, Uri source, StringBuilder report) throws Exception {
         ClassLoader loader = loader(context, "com.branchphotovault");
-        check(DexCaptureScanner.find(context.getPackageManager().getApplicationInfo("com.branchphotovault", 0))
+        check(DexCaptureScanner.find(fixtureInfo(context,"com.branchphotovault").applicationInfo)
             .contains("androidx.camera.core.ImageCapture"), "Image Keeper discovery");
         File destination = new File(context.getCacheDir(), "contract-keeper.jpg");
         resolutionContract(loader.loadClass("androidx.camera.core.ImageCapture"), report);
@@ -462,6 +477,7 @@ public final class ContractChecks extends Instrumentation {
             if (method.getName().equals("onError")) errors.incrementAndGet();
             return null;
         });
+        if(BuildConfig.CAPTURE_CONTRACTS){Object capture=allocate(loader.loadClass("androidx.camera.core.ImageCapture"));var method=capture.getClass().getDeclaredMethod("takePicture",options.getClass(),java.util.concurrent.Executor.class,contract);var route=CaptureRouter.prepare(context,method,capture,new Object[]{options,(java.util.concurrent.Executor)Runnable::run,callback});check(route.status==CaptureRouter.Status.READY&&route.id.equals("camerax-file"),"Router validates actual Keeper contract");}
         CaptureCallback completion = CaptureCallback.create(callback, output);
         completion.success(output.write(context, source));
         completion.failure("cancel test");
@@ -470,11 +486,15 @@ public final class ContractChecks extends Instrumentation {
         report.append("Image Keeper file save, success and cancellation callbacks passed\n");
     }
 
+    private static final class TransferOutputOptions {
+        final File file; final java.io.OutputStream stream;
+        TransferOutputOptions(File file,java.io.OutputStream stream){this.file=file;this.stream=stream;}
+    }
     private void imageTransfer(Context context, File source, StringBuilder report) throws Exception {
         // A payload larger than a Binder transaction travels through a read descriptor,
         // while the Activity result contains only a small Binder capability.
         try (FileOutputStream out = new FileOutputStream(source,true)) { out.write(new byte[2*1024*1024]); }
-        Uri uri = Uri.parse("content://com.phantom.p2cx.images/"+source.getName());
+        Uri uri = Uri.parse("content://"+ModuleIdentity.IMAGE_AUTHORITY+"/"+source.getName());
         android.content.Intent result = new android.content.Intent().setData(uri);
         ImageTransfer.attach(context,result,context.getPackageName());
         android.os.Parcel parcel = android.os.Parcel.obtain();
@@ -496,8 +516,22 @@ public final class ContractChecks extends Instrumentation {
         try{ImageTransfer.open(context,uri,ImageTransfer.token(context,uri,android.os.Process.myUid()+1));}catch(java.io.IOException expected){denied=true;}
         check(denied,"Other UID cannot open selected file");
         boolean invalid=false;
-        try{ImageTransfer.token(context,Uri.parse("content://com.phantom.p2cx.images/../private.xml"),android.os.Process.myUid());}catch(java.io.IOException expected){invalid=true;}
+        try{ImageTransfer.token(context,Uri.parse("content://"+ModuleIdentity.IMAGE_AUTHORITY+"/../private.xml"),android.os.Process.myUid());}catch(java.io.IOException expected){invalid=true;}
         check(invalid,"Capability cannot expose another private path");
+        Context noProvider=new android.content.ContextWrapper(context){@Override public android.content.ContentResolver getContentResolver(){throw new AssertionError("File capture must use result transfer, not provider lookup");}};
+        File target=new File(context.getCacheDir(),"keeper-transfer-output.jpg");
+        try{
+            CaptureOutput output=new CaptureOutput(new TransferOutputOptions(target,null));
+            Uri saved=output.write(noProvider,uri,ImageTransfer.token(context,uri,android.os.Process.myUid()),()->true);
+            check(saved.equals(Uri.fromFile(target))&&java.util.Arrays.equals(java.nio.file.Files.readAllBytes(source.toPath()),java.nio.file.Files.readAllBytes(target.toPath())),"File capture uses Binder transport with exact output bytes");
+            java.io.ByteArrayOutputStream stream=new java.io.ByteArrayOutputStream();
+            new CaptureOutput(new TransferOutputOptions(null,stream)).write(noProvider,uri,ImageTransfer.token(context,uri,android.os.Process.myUid()),()->true);
+            check(java.util.Arrays.equals(stream.toByteArray(),java.nio.file.Files.readAllBytes(source.toPath())),"Stream capture uses Binder transport without provider lookup");
+            long previous=target.length();boolean cancelled=false;
+            try{output.write(noProvider,uri,ImageTransfer.token(context,uri,android.os.Process.myUid()),()->false);}catch(java.io.IOException expected){cancelled=true;}
+            check(cancelled&&target.length()==previous,"Cancelled capture preserves output");
+        }finally{target.delete();}
+        report.append("File and stream capture: caller-bound transport, no provider lookup, exact JPEG bytes and cancellation passed\n");
         report.append("Selected-image transport: parcel-safe Binder, >2 MiB read-only transfer, one-use capability, UID isolation and path restriction passed\n");
     }
 
@@ -560,6 +594,7 @@ public final class ContractChecks extends Instrumentation {
             field.setAccessible(true); field.set(callback, promise); boundPromise = true;
         }
         check(boundPromise,"Expo callback promise binding");
+        if(BuildConfig.CAPTURE_CONTRACTS){Class<?> builderType=loader.loadClass("androidx.camera.core.ImageCapture$Builder");Object builder=builderType.getConstructor().newInstance();Object captureObject=builderType.getMethod("build").invoke(builder);int routed=0;for(var method:captureObject.getClass().getDeclaredMethods())if(MemoryCapture.supports(method)){var route=CaptureRouter.prepare(context,method,captureObject,new Object[]{(java.util.concurrent.Executor)Runnable::run,callback});check(route.status==CaptureRouter.Status.READY&&route.id.equals("camerax-jpeg-memory"),"Router validates actual SaleMate memory contract: "+route.reason);routed++;}check(routed>0,"Actual in-memory methods routed");}
         new MemoryCapture(callback).failure("Image selection cancelled");
         check(rejected.get()==1,"Actual Expo onError propagates cancellation through promise");
         imageType.getMethod("close").invoke(selected.proxy);imageType.getMethod("close").invoke(selected.proxy);
@@ -616,7 +651,7 @@ public final class ContractChecks extends Instrumentation {
 
     private void ghostShift(Context context, Uri source, StringBuilder report) throws Exception {
         ClassLoader loader = loader(context, "com.phantom.ghostshift");
-        check(DexCaptureScanner.find(context.getPackageManager().getApplicationInfo("com.phantom.ghostshift", 0))
+        check(DexCaptureScanner.find(fixtureInfo(context,"com.phantom.ghostshift").applicationInfo)
             .contains("y.f0"), "GhostShift discovery");
         File destination = new File(context.getCacheDir(), "contract-ghost.jpg");
         resolutionContract(loader.loadClass("y.f0"), report);
@@ -625,7 +660,7 @@ public final class ContractChecks extends Instrumentation {
         CaptureOutput output = new CaptureOutput(options);
         AtomicInteger saved = new AtomicInteger();
         AtomicInteger errors = new AtomicInteger();
-        boolean current = context.getPackageManager().getPackageInfo("com.phantom.ghostshift", 0).versionName.equals("1.64");
+        boolean current = fixtureInfo(context,"com.phantom.ghostshift").versionName.equals("1.64");
         Object callback = allocate(loader.loadClass(current ? "l6.s" : "j6.f"));
         loader.loadClass("y.f0").getDeclaredMethod(current ? "G" : "F", options.getClass(), java.util.concurrent.Executor.class, callback.getClass());
         Object success = Proxy.newProxyInstance(loader, new Class<?>[]{loader.loadClass(current ? "z6.e" : "x6.e")}, (proxy, method, args) -> {
@@ -642,6 +677,7 @@ public final class ContractChecks extends Instrumentation {
         put(callback, "b", success);
         put(callback, "c", destination);
         put(callback, "d", false);
+        if(BuildConfig.CAPTURE_CONTRACTS){Object capture=allocate(loader.loadClass("y.f0"));var method=capture.getClass().getDeclaredMethod(current?"G":"F",options.getClass(),java.util.concurrent.Executor.class,callback.getClass());var info=fixtureInfo(context,"com.phantom.ghostshift");var route=CaptureRouter.prepare(method,capture,new Object[]{options,(java.util.concurrent.Executor)Runnable::run,callback},info.packageName,info.versionName,info.applicationInfo.sourceDir);check(route.status==CaptureRouter.Status.READY,"Router validates actual GhostShift contract: "+route.reason);}
         CaptureCallback completion = CaptureCallback.create(callback, output);
         completion.success(output.write(context, source));
         completion.failure("cancel test");
@@ -652,7 +688,7 @@ public final class ContractChecks extends Instrumentation {
 
     private void nera(Context context, Uri source, StringBuilder report) throws Exception {
         ClassLoader loader = loader(context, "com.mca.neraapp");
-        check(DexCaptureScanner.find(context.getPackageManager().getApplicationInfo("com.mca.neraapp", 0))
+        check(DexCaptureScanner.find(fixtureInfo(context,"com.mca.neraapp").applicationInfo)
             .contains("z.Z"), "Nera discovery");
         File destination = new File(context.getCacheDir(), "contract-nera.jpg");
         resolutionContract(loader.loadClass("z.Z"), report);
@@ -667,6 +703,7 @@ public final class ContractChecks extends Instrumentation {
         });
         put(callback, "p", destination);
         put(callback, "q", reply);
+        if(BuildConfig.CAPTURE_CONTRACTS){Object capture=allocate(loader.loadClass("z.Z"));var method=capture.getClass().getDeclaredMethod("K",options.getClass(),java.util.concurrent.Executor.class,callback.getClass());var info=fixtureInfo(context,"com.mca.neraapp");var route=CaptureRouter.prepare(method,capture,new Object[]{options,(java.util.concurrent.Executor)Runnable::run,callback},info.packageName,info.versionName,info.applicationInfo.sourceDir);check(route.status==CaptureRouter.Status.READY,"Router validates actual Nera contract: "+route.reason);}
         CaptureCallback completion = CaptureCallback.create(callback, output);
         completion.success(output.write(context, source));
         check(saved.get() == 1 && destination.length() > 0, "Nera result callback");
@@ -717,8 +754,14 @@ public final class ContractChecks extends Instrumentation {
         }
     }
 
+    private static android.content.pm.PackageInfo fixtureInfo(Context context,String pkg)throws Exception {
+        try{return context.getPackageManager().getPackageInfo(pkg,0);}catch(android.content.pm.PackageManager.NameNotFoundException absent){
+            File apk=new File(context.getFilesDir(),pkg+".apk");var info=context.getPackageManager().getPackageArchiveInfo(apk.getPath(),0);
+            check(info!=null&&info.packageName.equals(pkg),"Verified APK archive fixture: "+pkg);info.applicationInfo.sourceDir=apk.getPath();return info;
+        }
+    }
     private static ClassLoader loader(Context context, String packageName) throws Exception {
-        ApplicationInfo app = context.getPackageManager().getApplicationInfo(packageName, 0);
+        ApplicationInfo app = fixtureInfo(context,packageName).applicationInfo;
         String path = app.sourceDir;
         if (app.splitSourceDirs != null) for (String split : app.splitSourceDirs) path += File.pathSeparator + split;
         return new DexClassLoader(path, context.getCodeCacheDir().getPath(), null, context.getClassLoader());

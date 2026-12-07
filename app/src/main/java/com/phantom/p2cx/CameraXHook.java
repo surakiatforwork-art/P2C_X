@@ -21,6 +21,8 @@ final class CameraXHook {
     private WeakReference<Activity> activity = new WeakReference<>(null);
     private final java.util.Set<String> installed = new java.util.HashSet<>();
     private final AtomicBoolean scanning = new AtomicBoolean();
+    private volatile Pending current;
+    private long lastMismatch;
 
     CameraXHook(RuntimeState state, String packageName, ActivityResults results) {
         this.state = state;
@@ -29,6 +31,7 @@ final class CameraXHook {
     }
 
     void install(ClassLoader loader) {
+        if(BuildConfig.CAPTURE_CONTRACTS)Hooks.all(Activity.class,"onDestroy",new Hooks.Callback(){@Override protected void after(Hooks.Call call){Pending pending=current;if(pending!=null&&pending.owner.get()==call.thisObject)pending.cancel("Camera activity closed");}});
         Hooks.all(Activity.class, "onResume", new Hooks.Callback() {
             @Override protected void after(Hooks.Call param) {
                 Activity foreground = (Activity) param.thisObject;
@@ -81,11 +84,21 @@ final class CameraXHook {
         if (!state.enabled()) return;
         Activity owner = activity.get();
         if (owner == null || owner.isFinishing() || owner.isDestroyed()) return;
+        String selected=BuildConfig.CAPTURE_CONTRACTS?state.route(owner):null;
+        if(selected!=null&&!selected.startsWith("camerax-"))return;
         try {
+            CaptureRouter.Plan plan=BuildConfig.CAPTURE_CONTRACTS?CaptureRouter.prepare(owner,(Method)param.method,param.thisObject,param.args):null;
+            if(plan!=null&&plan.status!=CaptureRouter.Status.READY){Hooks.log("P2C_X router "+plan.status+": "+plan.reason+"; original capture retained");warn(owner,"P2C_X ยังไม่รองรับ callback ของแอปรุ่นนี้ ไม่ใช่ปัญหา scope");return;}
             boolean inMemory = param.args.length == 2;
-            MemoryCapture memory = inMemory ? new MemoryCapture(param.args[1]) : null;
-            CaptureOutput output = inMemory ? null : new CaptureOutput(param.args[0]);
-            CaptureCallback callback = inMemory ? null : CaptureCallback.create(param.args[2], output);
+            if(selected!=null&&!RouteProfiles.matches(selected,inMemory,plan.output==null?null:plan.output.destinationKind())){
+                Hooks.log("P2C_X manual method mismatch: selected="+selected+"; actual="+plan.id+"; no alternative selected");
+                String actual=inMemory?"camerax-jpeg-memory":"camerax-"+plan.output.destinationKind();
+                warn(owner,"แอปขอ "+RouteProfiles.label(actual)+"\nกรุณาเลือกวิธีนี้ใน P2C_X ไม่มีการเปลี่ยนให้อัตโนมัติ");
+                return;
+            }
+            MemoryCapture memory = plan!=null?plan.memory:inMemory ? new MemoryCapture(param.args[1]) : null;
+            CaptureOutput output = plan!=null?plan.output:inMemory ? null : new CaptureOutput(param.args[0]);
+            CaptureCallback callback = plan!=null?plan.callback:inMemory ? null : CaptureCallback.create(param.args[2], output);
             Executor executor = (Executor) param.args[inMemory ? 0 : 1];
             // Suppress repeated shutter events while the selected image is pending.
             if (!busy.compareAndSet(false, true)) {
@@ -96,13 +109,21 @@ final class CameraXHook {
                 });
                 return;
             }
+            CaptureLease lease=BuildConfig.CAPTURE_CONTRACTS?CaptureLease.acquire():null;
+            if(BuildConfig.CAPTURE_CONTRACTS&&lease==null){busy.set(false);param.setResult(null);executor.execute(()->{try{if(memory!=null)memory.failure("Another capture adapter is pending");else callback.failure("Another capture adapter is pending");}catch(Exception error){Hooks.log(error);}});return;}
             param.setResult(null);
             Context context = owner.getApplicationContext();
-            Pending pending = new Pending(context, output, callback, memory, executor, CaptureRecommendation.attach(ActivityResults.picker(), param.thisObject));
+            Pending pending = new Pending(context, output, callback, memory, executor, CaptureRecommendation.attach(ActivityResults.picker(), param.thisObject),plan,lease);
+            if(plan!=null){CaptureRouter.annotate(pending.picker,plan.id,plan.reason);Hooks.log("P2C_X router selected "+plan.id+": "+plan.reason);current=pending;}
             main.post(() -> pending.open(owner));
         } catch (Exception error) {
             Hooks.log("P2C_X unsupported CameraX contract: " + error);
         }
+    }
+
+    private void warn(Activity owner,String message){
+        long now=android.os.SystemClock.uptimeMillis();if(now-lastMismatch<5000)return;lastMismatch=now;
+        main.post(()->{if(!owner.isFinishing()&&!owner.isDestroyed())android.widget.Toast.makeText(owner,message,android.widget.Toast.LENGTH_LONG).show();});
     }
 
     private final class Pending {
@@ -113,10 +134,15 @@ final class CameraXHook {
         private final Executor executor;
         private final android.content.Intent picker;
         private final AtomicBoolean answered = new AtomicBoolean();
+        private final CaptureRouter.Plan plan;
+        private final CaptureLease lease;
+        private WeakReference<Activity> owner=new WeakReference<>(null);
+        private ActivityResults.Selection selection;
         private int requestCode = -1;
         private final Runnable timeout = () -> cancel("Image selection timed out");
 
-        Pending(Context context, CaptureOutput output, CaptureCallback callback, MemoryCapture memory, Executor executor, android.content.Intent picker) {
+        Pending(Context context, CaptureOutput output, CaptureCallback callback, MemoryCapture memory, Executor executor, android.content.Intent picker,CaptureRouter.Plan plan,CaptureLease lease) {
+            this.plan=plan;this.lease=lease;
             this.picker = picker;
             this.context = context;
             this.output = output;
@@ -126,9 +152,11 @@ final class CameraXHook {
         }
 
         void open(Activity owner) {
+            this.owner=new WeakReference<>(owner);
             if (owner.isFinishing() || owner.isDestroyed()) { cancel("Camera activity closed"); return; }
             try {
                 requestCode = results.open(owner, picker, selection -> {
+                    this.selection=selection;
                     if (!state.enabled()) {
                         cancel("Image selection cancelled");
                         return;
@@ -143,12 +171,12 @@ final class CameraXHook {
                             if (memory != null) {
                                 MemoryCapture.Image selected = memory.prepare(context, image, selection.transfer());
                                 deliver("in-memory image delivered", () -> {
-                                    if (!state.enabled()) { selected.close(); memory.failure("Image selection cancelled"); return; }
+                                    if (!active()) { selected.close(); memory.failure("Image selection cancelled"); return; }
                                     memory.success(selected);
                                 });
                             } else {
-                                Uri saved = output.write(context, image, state::enabled);
-                                deliver("image saved", () -> callback.success(saved));
+                                Uri saved = output.write(context, image, selection.transfer(), this::active);
+                                deliver("image saved", () -> {if(!active())failure("Image selection cancelled");else callback.success(saved);});
                             }
                         } catch (Exception | OutOfMemoryError error) {
                             Hooks.log("P2C_X image write: " + error);
@@ -179,13 +207,18 @@ final class CameraXHook {
             Runnable action = () -> {
                 try {
                     completion.run();
+                    boolean success=(outcome.equals("image saved")||outcome.equals("in-memory image delivered"))&&active();
+                    if(success)CaptureRouter.succeeded(plan);
+                    if(selection!=null)selection.report(success);
                     Hooks.log("P2C_X " + outcome + ": " + packageName);
-                } catch (Throwable error) { Hooks.log("P2C_X callback failed: " + error); }
-                finally { busy.set(false); }
+                } catch (Throwable error) { if(selection!=null)selection.report(false);Hooks.log("P2C_X callback failed: " + error); }
+                finally { busy.set(false);if(lease!=null)lease.close();if(current==this)current=null; }
             };
             try { executor.execute(action); }
             catch (RuntimeException rejected) { main.post(action); }
         }
+
+        private boolean active(){Activity activity=owner.get();return state.enabled()&&(!BuildConfig.CAPTURE_CONTRACTS||lease!=null&&lease.valid()&&activity!=null&&!activity.isFinishing()&&!activity.isDestroyed());}
     }
 
     private interface Completion { void run() throws Exception; }

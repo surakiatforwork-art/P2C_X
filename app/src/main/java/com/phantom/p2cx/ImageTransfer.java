@@ -15,8 +15,8 @@ import java.io.InputStream;
 
 /** A result-scoped, UID-bound read capability for one confirmed JPEG. */
 final class ImageTransfer {
-    private static final String EXTRA = "com.phantom.p2cx.imageTransfer";
-    private static final String DESCRIPTOR = "com.phantom.p2cx.SelectedImage";
+    private static final String EXTRA = ModuleIdentity.APP_ID+".imageTransfer";
+    private static final String DESCRIPTOR = ModuleIdentity.APP_ID+".SelectedImage";
     private static final int OPEN = IBinder.FIRST_CALL_TRANSACTION;
 
     static void attach(Context context, Intent result, String caller) throws Exception {
@@ -33,7 +33,7 @@ final class ImageTransfer {
     }
 
     static IBinder token(Context context, Uri uri, int uid) throws IOException {
-        if (uri == null || !"com.phantom.p2cx.images".equals(uri.getAuthority()) || uri.getPathSegments().size() != 1
+        if (uri == null || !ModuleIdentity.IMAGE_AUTHORITY.equals(uri.getAuthority()) || uri.getPathSegments().size() != 1
             || !uri.getLastPathSegment().matches("[0-9a-fA-F-]{36}\\.jpg")) throw new IOException("Invalid selected image");
         File file = new File(context.getCacheDir(), uri.getLastPathSegment()).getCanonicalFile();
         if (!context.getCacheDir().getCanonicalFile().equals(file.getParentFile()) || !file.isFile()) throw new IOException("Selected image unavailable");

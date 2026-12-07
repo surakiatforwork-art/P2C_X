@@ -331,7 +331,7 @@ public final class EditorActivity extends Activity {
                     if (!RemoteAccess.allowed(this)) { file.delete(); setResult(RESULT_CANCELED); finish(); return; }
                     UsageCounters.record(this, "confirmed");
                     snapshot.save(getSharedPreferences(editorPreferences, MODE_PRIVATE));
-                    Uri uri = Uri.parse("content://com.phantom.p2cx.images/" + file.getName());
+                    Uri uri = Uri.parse("content://"+ModuleIdentity.IMAGE_AUTHORITY+"/" + file.getName());
                     Intent result = new Intent().setDataAndType(uri, "image/jpeg");
                     result.setClipData(ClipData.newRawUri("P2C_X image", uri));
                     result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

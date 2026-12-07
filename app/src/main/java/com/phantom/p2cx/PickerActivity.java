@@ -33,7 +33,7 @@ public final class PickerActivity extends Activity {
         new Thread(() -> {
             Bitmap bitmap = null;
             try {
-                boolean edited = output != null && "com.phantom.p2cx.images".equals(source.getAuthority());
+                boolean edited = output != null && ModuleIdentity.IMAGE_AUTHORITY.equals(source.getAuthority());
                 if (!edited) bitmap = Images.decode(this, source, output == null ? 256 : 4096);
                 Intent response = new Intent();
                 if (output != null) {

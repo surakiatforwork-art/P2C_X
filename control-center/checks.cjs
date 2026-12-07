@@ -1,7 +1,7 @@
 const vm = require('node:vm');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-let responseBody, upstreamFailure = false;
+let responseBody, upstreamFailure = false, lookupMissing = false;
 const secret = 'bridge-test-'.repeat(4);
 const runtime = vm.createContext({
   process: { env: { P2CX_DATA_BACKEND: 'sheets', P2CX_SHEETS_URL: 'https://script.google.com/macros/s/fixture/exec',
@@ -23,7 +23,8 @@ const runtime = vm.createContext({
     assert.equal(JSON.parse(envelope.body).action, 'access');
     assert.match(envelope.body, /^[\x00-\x7f]*$/, 'bridge wire encoding is ASCII-safe for Thai names');
     if (upstreamFailure) throw Error('Unavailable');
-    return { ok: true, json: async () => ({ ok: true, enabled: true, allowed: true, deviceStatus: 'approved', nickname: 'ทดสอบภาษาไทย' }) };
+    const lookup=JSON.parse(envelope.body).payload.type==='lookup';
+    return { ok: true, json: async () => lookup&&lookupMissing?{ok:true,found:false}:({ ok: true, ...(lookup?{found:true}:{}),enabled: true, allowed: true, deviceStatus: 'approved', nickname: 'ทดสอบภาษาไทย' }) };
   }
 });
 vm.runInContext(fs.readFileSync('control-center/backend.cjs', 'utf8'), runtime);
@@ -43,6 +44,10 @@ function response() {
   await runtime.module.exports.access({ method: 'POST', headers: { authorization: 'Bearer ' + token },
     body: { ...body, type: 'checkin' } }, check);
   assert.equal(check.statusCode, 200, 'legacy token retained');
+  const restore=response();await runtime.module.exports.access({method:'POST',headers:{},body:{type:'lookup',deviceId:body.deviceId,version:'0.9.8-beta.7'}},restore);
+  assert.equal(responseBody.found,true);assert.equal(responseBody.nickname,'ทดสอบภาษาไทย');assert.equal(responseBody.token,token,'lookup recovers the same device token');
+  lookupMissing=true;await runtime.module.exports.access({method:'POST',headers:{},body:{type:'lookup',deviceId:'e'.repeat(64)}},response());
+  assert.equal(responseBody.found,false);assert.equal(responseBody.token,undefined);assert.equal(responseBody.allowed,undefined);lookupMissing=false;
   upstreamFailure = true;
   const failed = response();
   await runtime.module.exports.access({ method: 'POST', headers: {}, body }, failed);

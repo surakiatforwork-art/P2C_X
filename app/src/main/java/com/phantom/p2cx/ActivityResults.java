@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Routes only the requests registered by this module through Android's result dispatcher. */
 final class ActivityResults {
-    static final String PICK_IMAGE = "com.phantom.p2cx.action.PICK_IMAGE";
+    static final String PICK_IMAGE = ModuleIdentity.APP_ID+".action.PICK_IMAGE";
     private final ConcurrentHashMap<Integer, Request> requests = new ConcurrentHashMap<>();
     private final AtomicInteger sequence = new AtomicInteger(0x6200);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -47,6 +47,7 @@ final class ActivityResults {
         }
 
         android.os.IBinder transfer() { return ImageTransfer.from((Intent) arguments[dataIndex]); }
+        void report(boolean delivered) { RouteDiagnostics.report((Intent) arguments[dataIndex], delivered); }
     }
 
     void install() {
@@ -80,6 +81,9 @@ final class ActivityResults {
     }
 
     void forget(int code) { requests.remove(code); }
+    static void cancel(Activity owner,int requestCode){
+        new Handler(Looper.getMainLooper()).post(()->{if(owner.isDestroyed()||owner.isFinishing())return;try{var callback=Activity.class.getDeclaredMethod("onActivityResult",int.class,int.class,Intent.class);callback.setAccessible(true);callback.invoke(owner,requestCode,Activity.RESULT_CANCELED,null);}catch(Exception error){Hooks.log(error);}});
+    }
 
     int open(Activity owner, Callback callback) {
         return open(owner, picker(), callback);
@@ -93,7 +97,7 @@ final class ActivityResults {
     }
 
     static Intent picker() {
-        return new Intent(PICK_IMAGE).setClassName("com.phantom.p2cx", "com.phantom.p2cx.GalleryActivity");
+        return new Intent(PICK_IMAGE).setClassName(ModuleIdentity.APP_ID, "com.phantom.p2cx.GalleryActivity");
     }
 
     void forward(Selection result, int requestCode, int resultCode, Intent data) {

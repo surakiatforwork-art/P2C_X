@@ -55,6 +55,11 @@ function request(action,payload={},actor=''){
 }
 let first=request('access',{type:'register',deviceId:id,nickname:'Tester',rateKey});
 assert.equal(first.ok,true);assert.equal(first.allowed,true);assert.equal(first.deviceStatus,'approved');
+const initialRows=tables.get('Devices').getLastRow(),initialAudit=tables.get('AuditLogs').getLastRow();
+assert.equal(request('access',{type:'lookup',deviceId:'f'.repeat(64),version:'0.9.8-beta.7'}).found,false);
+const recovered=request('access',{type:'lookup',deviceId:id,version:'0.9.8-beta.7'});
+assert.equal(recovered.found,true);assert.equal(recovered.nickname,'Tester');assert.equal(recovered.deviceStatus,'approved');
+assert.equal(tables.get('Devices').getLastRow(),initialRows,'lookup does not register');assert.equal(tables.get('AuditLogs').getLastRow(),initialAudit,'lookup does not approve or rename');
 assert.equal(request('updateDevice',{deviceId:id,nickname:'Tester',status:'pending',notes:'Keep note'},admin).ok,true);
 assert.equal(request('access',{type:'checkin',deviceId:id}).deviceStatus,'approved','existing pending automatically approved');
 assert.equal(request('getState',{},admin).state.devices[0].notes,'Keep note','automatic approval preserves notes');
@@ -73,6 +78,7 @@ assert.equal(second.deviceStatus,'approved');assert.equal(second.allowed,false,'
 request('setGlobalEnabled',{enabled:true},admin);
 request('updateDevice',{deviceId:id,nickname:'Admin edit',status:'blocked',notes:''},admin);
 assert.equal(request('access',{type:'register',deviceId:id,nickname:'Reinstall',rateKey}).deviceStatus,'blocked','reregister does not reset block');
+const restoreBlocked=request('access',{type:'lookup',deviceId:id,version:'0.9.8-beta.7'});assert.equal(restoreBlocked.found,true);assert.equal(restoreBlocked.allowed,false);assert.equal(restoreBlocked.deviceStatus,'blocked','name recovery must preserve an admin block');
 assert.equal(request('access',{type:'checkin',deviceId:'c'.repeat(64)}).status,401);
 assert.equal(runtime.doPost({postData:{contents:'{}'}}).status,401);
 const day=new Date().toISOString().slice(0,10),usage=[{day,opens:3,confirmed:2}];

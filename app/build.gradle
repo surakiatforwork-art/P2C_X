@@ -1,18 +1,24 @@
 plugins { id 'com.android.application' }
+def betaChannel = providers.gradleProperty('p2cxBeta').getOrElse('false').toBoolean()
+def uiTestsOnly = providers.gradleProperty('p2cxUiTests').getOrElse('false').toBoolean()
 android {
     namespace 'com.phantom.p2cx'
     compileSdk 36
     buildFeatures { buildConfig true }
+    sourceSets { androidTest { if(uiTestsOnly) assets.setSrcDirs([]) } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     defaultConfig {
-        applicationId 'com.phantom.p2cx'
+        applicationId betaChannel ? 'com.phantom.p2cx.beta' : 'com.phantom.p2cx'
         minSdk 26
         targetSdk 35
-        versionCode 22
-        versionName '0.9.7'
+        versionCode 31
+        versionName betaChannel ? '0.9.9-beta.1' : '0.9.8'
+        manifestPlaceholders = [appLabel: betaChannel ? 'P2C_X Beta' : 'P2C_X']
+        buildConfigField 'boolean', 'BETA_CHANNEL', betaChannel.toString()
+        buildConfigField 'boolean', 'CAPTURE_CONTRACTS', 'true'
         buildConfigField 'String', 'CONTROL_URL', '"' + providers.gradleProperty('p2cxControlUrl').getOrElse('https://p2cx-control.vercel.app/api/access').replace('"', '') + '"'
         testInstrumentationRunner 'com.phantom.p2cx.ContractChecks'
     }

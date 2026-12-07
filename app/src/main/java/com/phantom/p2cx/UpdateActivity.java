@@ -34,6 +34,7 @@ public final class UpdateActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(BuildConfig.BETA_CHANNEL){LinearLayout root=Ui.root(this);root.setPadding(Ui.dp(this,18),Ui.dp(this,24),Ui.dp(this,18),Ui.dp(this,18));root.addView(Ui.text(this,"P2C_X Beta · "+BuildConfig.VERSION_NAME,22));TextView info=Ui.text(this,"Beta ติดตั้งแยกแพ็กเกจและไม่เขียนทับตัวเดิม\n\nการอัปเดตจาก stable release ไม่ถูกนำมาติดตั้งทับ Beta เพื่อหลีกเลี่ยงไฟล์คนละแพ็กเกจ\n\nปิด Beta ใน LSPosed ก่อนเปิดโมดูลตัวเดิมเสมอ ไม่ต้องถอนแอปหรือล้างข้อมูล",15);root.addView(info);Button back=Ui.button(this,"กลับไปใช้ตัวเดิม",true);back.setOnClickListener(v->BetaSupport.rollback(this));root.addView(back);Button close=Ui.button(this,"กลับ");close.setOnClickListener(v->finish());root.addView(close);return;}
         LinearLayout root = Ui.root(this);
         LinearLayout header = Ui.row(this);
         header.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 16));

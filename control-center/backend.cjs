@@ -20,14 +20,16 @@ function endpoint(run){return async(req,res)=>{res.setHeader('Cache-Control','no
  return res.status(200).json({ok:true,...await run(req,body)});
  }catch(e){return res.status(e.status||503).json({ok:false,error:e.status?e.message:'Service temporarily unavailable'});}};}
 const access=endpoint(async(req,body)=>{
- if(!validId(body.deviceId)||!['register','checkin'].includes(body.type))throw new HttpError(400,'Invalid device');
+ if(!validId(body.deviceId)||!['register','checkin','lookup'].includes(body.type))throw new HttpError(400,'Invalid device');
  const expected=token(body.deviceId);
  if(body.type==='checkin'){const supplied=bearer(req);if(!validId(supplied)||!timingSafeEqual(Buffer.from(expected),Buffer.from(supplied)))throw new HttpError(401,'Register again');}
  const ip=clean(req.headers['x-vercel-forwarded-for']||req.headers['x-forwarded-for'],120).split(',')[0]||'unknown';
  const rateKey=createHmac('sha256',process.env.P2CX_DEVICE_SECRET).update('rate:'+ip).digest('hex');
  const result=await bridge('access',{type:body.type,deviceId:body.deviceId,nickname:clean(body.nickname,80),model:clean(body.model,100),version:clean(body.version,40),usage:body.usage,rateKey});
+ if(body.type==='lookup'&&result.found===false)return {found:false};
+ if(body.type==='lookup'&&result.found!==true)throw Error('Invalid lookup response');
  if(typeof result.allowed!=='boolean'||typeof result.enabled!=='boolean'||!['pending','approved','blocked'].includes(result.deviceStatus)||typeof result.nickname!=='string')throw Error('Invalid permission decision');
- return {...result,...(body.type==='register'?{token:expected}:{})};
+ return {...result,...(body.type==='register'||body.type==='lookup'?{token:expected}:{})};
 });
 async function adminIdentity(req){
  const supplied=bearer(req);if(!supplied||supplied.length>4096)throw new HttpError(401,'Sign in required');

@@ -20,15 +20,15 @@ final class Dialogs {
         int pad = Ui.dp(activity, 22); content.setPadding(pad,pad,pad,pad);
         android.graphics.drawable.GradientDrawable surface = Ui.background(activity, Ui.SURFACE, false);
         surface.setCornerRadius(Ui.dp(activity,24)); content.setBackground(surface);
-        ImageView symbol = new ImageView(activity); symbol.setImageResource(icon);
+        if(icon!=0){ImageView symbol = new ImageView(activity); symbol.setImageResource(icon);
         symbol.setColorFilter(Ui.ACCENT); symbol.setPadding(Ui.dp(activity,10),Ui.dp(activity,10),Ui.dp(activity,10),Ui.dp(activity,10));
         symbol.setBackground(Ui.background(activity,Ui.SECONDARY,false));
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(Ui.dp(activity,48),Ui.dp(activity,48)); ip.gravity=Gravity.CENTER; content.addView(symbol,ip);
-        TextView heading=Ui.text(activity,title,20); heading.setGravity(Gravity.CENTER); heading.setTypeface(Typeface.create("sans-serif-medium",0)); add(heading,14);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(Ui.dp(activity,48),Ui.dp(activity,48)); ip.gravity=Gravity.CENTER; content.addView(symbol,ip);}
+        TextView heading=Ui.text(activity,title,20); heading.setGravity(Gravity.CENTER); heading.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); add(heading,14);
     }
     void add(View view,int gap) { LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.topMargin=Ui.dp(activity,gap); content.addView(view,p); }
     void message(String message) { TextView body=Ui.text(activity,message,14); body.setTextColor(Ui.MUTED); body.setGravity(Gravity.CENTER); body.setLineSpacing(Ui.dp(activity,3),1); add(body,12); }
-    void highlight(String value) { TextView text=Ui.text(activity,value,22); text.setGravity(Gravity.CENTER); text.setTypeface(Typeface.create("sans-serif-medium",0)); text.setPadding(12,Ui.dp(activity,10),12,Ui.dp(activity,10)); text.setBackground(Ui.background(activity,Ui.SECONDARY,false)); add(text,14); }
+    void highlight(String value) { TextView text=Ui.text(activity,value,22); text.setGravity(Gravity.CENTER); text.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); text.setPadding(12,Ui.dp(activity,10),12,Ui.dp(activity,10)); text.setBackground(Ui.background(activity,Ui.SECONDARY,false)); add(text,14); }
     void actions(String cancel,String confirm,Runnable action) {
         LinearLayout row=Ui.row(activity);
         if(cancel!=null){Button back=Ui.button(activity,cancel); back.setOnClickListener(v->dialog.dismiss()); row.addView(back,new LinearLayout.LayoutParams(0,-2,1));}

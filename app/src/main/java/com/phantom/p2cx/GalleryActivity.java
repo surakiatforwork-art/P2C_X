@@ -39,6 +39,7 @@ public final class GalleryActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved); setResult(RESULT_CANCELED);
         if (!RemoteAccess.allowed(this)) { startActivity(new Intent(this, MainActivity.class)); finish(); return; }
+        if(saved==null)RouteDiagnostics.opened(this);
         if (saved == null) UsageCounters.record(this, "opens");
         history = TargetProfile.gallery(this);
         albumId = history.getString("album", "");
@@ -49,7 +50,7 @@ public final class GalleryActivity extends Activity {
         Button back = Ui.icon(this, "\u2039", "\u0e01\u0e25\u0e31\u0e1a", true); back.setOnClickListener(v -> finish());
         header.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
         LinearLayout titles = new LinearLayout(this); titles.setOrientation(LinearLayout.VERTICAL); titles.setGravity(Gravity.CENTER);
-        TextView title = Ui.text(this, "P2C_X", 24); title.setTextColor(Color.WHITE); title.setGravity(Gravity.CENTER); titles.addView(title);
+        TextView title = Ui.text(this, ModuleIdentity.label(), 24); title.setTextColor(Color.WHITE); title.setGravity(Gravity.CENTER); titles.addView(title);
         TextView subtitle = Ui.text(this, "\u0e41\u0e01\u0e25\u0e40\u0e25\u0e2d\u0e23\u0e35\u0e48", 12); subtitle.setTextColor(0xffc4c0bc); subtitle.setGravity(Gravity.CENTER); titles.addView(subtitle);
         header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
         View balance = new View(this); header.addView(balance, new LinearLayout.LayoutParams(Ui.dp(this, 44), 1));
@@ -248,11 +249,12 @@ public final class GalleryActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data); if (request == 20) editing = false;
-        if (request == 20 && result == RESULT_OK && data != null && data.getData() != null && "com.phantom.p2cx.images".equals(data.getData().getAuthority())) {
+        if (request == 20 && result == RESULT_OK && data != null && data.getData() != null && ModuleIdentity.IMAGE_AUTHORITY.equals(data.getData().getAuthority())) {
             Intent response = new Intent().setDataAndType(data.getData(), "image/jpeg");
             response.setClipData(ClipData.newRawUri("P2C_X image", data.getData()));
             try { ImageTransfer.attach(this, response, getCallingPackage()); }
             catch (Exception e) { android.util.Log.w("P2C_X", "Selected image transfer unavailable; using URI grant", e); }
+            RouteDiagnostics.attach(this,response);
             response.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); setResult(RESULT_OK, response); finish();
         }
     }

@@ -7,22 +7,26 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <queries>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <package android:name="com.phantom.p2cx" />
+        <package android:name="com.phantom.p2cx.beta" />
         <package android:name="com.branchphotovault" />
         <package android:name="com.phantom.ghostshift" />
         <package android:name="com.mca.neraapp" />
         <package android:name="com.example.timestamp" />
         <package android:name="com.anonymous.salemate" />
     </queries>
-    <application android:name=".P2cApp" android:description="@string/module_description" android:label="P2C_X" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false">
+    <application android:name=".P2cApp" android:description="@string/module_description" android:label="${appLabel}" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:allowBackup="false">
         <activity android:name=".GalleryActivity" android:exported="true">
             <intent-filter>
-                <action android:name="com.phantom.p2cx.action.PICK_IMAGE" />
+                <action android:name="${applicationId}.action.PICK_IMAGE" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
         <activity android:name=".EditorActivity" android:exported="false" />
         <activity android:name=".UpdateActivity" android:exported="false" />
-        <provider android:name=".ImageProvider" android:authorities="com.phantom.p2cx.images" android:exported="false" android:grantUriPermissions="true" />
+        <activity android:name=".ScopeActivity" android:exported="false" />
+        <provider android:name=".ImageProvider" android:authorities="${applicationId}.images" android:exported="false" android:grantUriPermissions="true" />
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
         </receiver>
@@ -32,7 +36,7 @@
         <activity android:name=".PickerActivity" android:exported="true">
             <intent-filter><action android:name="android.media.action.IMAGE_CAPTURE" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
         </activity>
-        <service android:name=".PickerTile" android:exported="true" android:label="P2C_X" android:icon="@drawable/ic_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+        <service android:name=".PickerTile" android:exported="true" android:label="${appLabel}" android:icon="@drawable/ic_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
         </service>
     </application>

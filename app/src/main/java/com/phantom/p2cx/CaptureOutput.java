@@ -33,14 +33,26 @@ final class CaptureOutput {
     }
 
     File file() { return file; }
+    String destinationKind() {
+        int destinations=(file!=null?1:0)+(stream!=null?1:0)+(resolver!=null&&collection!=null?1:0);
+        if(destinations!=1)throw new IllegalArgumentException("Ambiguous capture destinations");
+        return file!=null?"file":stream!=null?"stream":"mediastore";
+    }
 
     Uri write(Context context, Uri source) throws IOException {
         return write(context, source, () -> true);
     }
 
+    Uri write(Context context, Uri source, android.os.IBinder transfer, java.util.function.BooleanSupplier active) throws IOException {
+        if (transfer == null) return write(context, source, active);
+        if (!active.getAsBoolean()) throw new IOException("Image selection cancelled");
+        if (!ModuleIdentity.IMAGE_AUTHORITY.equals(source.getAuthority())) throw new IOException("Invalid selected image transport");
+        return save(context, source, transfer, active);
+    }
+
     Uri write(Context context, Uri source, java.util.function.BooleanSupplier active) throws IOException {
         if (!active.getAsBoolean()) throw new IOException("Image selection cancelled");
-        if ("com.phantom.p2cx.images".equals(source.getAuthority())) return save(context, source, active);
+        if (ModuleIdentity.IMAGE_AUTHORITY.equals(source.getAuthority())) return save(context, source, active);
         File normalized = File.createTempFile("p2cx-selected-", ".jpg", context.getCacheDir());
         android.graphics.Bitmap bitmap = null;
         try {
@@ -57,12 +69,16 @@ final class CaptureOutput {
     }
 
     private Uri save(Context context, Uri source, java.util.function.BooleanSupplier active) throws IOException {
+        return save(context, source, null, active);
+    }
+
+    private Uri save(Context context, Uri source, android.os.IBinder transfer, java.util.function.BooleanSupplier active) throws IOException {
         if (file != null) {
             File parent = file.getAbsoluteFile().getParentFile();
             if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) throw new IOException("Missing output directory");
             File temporary = File.createTempFile("p2cx-", ".jpg", parent);
             try {
-                try (OutputStream output = new FileOutputStream(temporary)) { copy(context, source, output); }
+                try (OutputStream output = new FileOutputStream(temporary)) { copy(context, source, output, transfer); }
                 if (!active.getAsBoolean()) throw new IOException("P2C_X switched off");
                 Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                 return Uri.fromFile(file);
@@ -71,7 +87,7 @@ final class CaptureOutput {
             }
         }
         if (stream != null) {
-            copy(context, source, stream);
+            copy(context, source, stream, transfer);
             return null;
         }
         Uri inserted = resolver.insert(collection, values == null ? new ContentValues() : new ContentValues(values));
@@ -79,7 +95,7 @@ final class CaptureOutput {
         try {
             try (OutputStream output = resolver.openOutputStream(inserted, "w")) {
                 if (output == null) throw new IOException("Cannot open output image");
-                copy(context, source, output);
+                copy(context, source, output, transfer);
             }
             if (android.os.Build.VERSION.SDK_INT >= 29 && values != null && values.containsKey("is_pending")) {
                 ContentValues published = new ContentValues();
@@ -94,7 +110,11 @@ final class CaptureOutput {
     }
 
     static void copy(Context context, Uri source, OutputStream output) throws IOException {
-        try (InputStream input = context.getContentResolver().openInputStream(source)) {
+        copy(context, source, output, null);
+    }
+
+    static void copy(Context context, Uri source, OutputStream output, android.os.IBinder transfer) throws IOException {
+        try (InputStream input = ImageTransfer.open(context, source, transfer)) {
             if (input == null) throw new IOException("Cannot read selected image");
             byte[] buffer = new byte[65536];
             int count;

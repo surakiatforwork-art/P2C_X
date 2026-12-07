@@ -152,7 +152,13 @@ function usage_(id,usage){
 function handle_(request){
  const action=request.action,p=request.payload||{},cache=CacheService.getScriptCache(),now=Date.now();
  if(action==='access'){
-  id_(p.deviceId);if(!['register','checkin'].includes(p.type))throw Error('Invalid request');
+  id_(p.deviceId);if(!['register','checkin','lookup'].includes(p.type))throw Error('Invalid request');
+  if(p.type==='lookup'){
+   const d=records_().devices.find(d=>d.deviceId===p.deviceId);
+   if(!d||!String(d.nickname).trim())return {found:false};
+   // Lookup never registers, renames, approves or records usage for a device.
+   return {found:true,...decision_({...d,version:text_(p.version,40)})};
+  }
   const cached=cache.get('device:'+p.deviceId);
   if(cached){const d=JSON.parse(cached);if(d.status!=='pending'&&d.model===text_(p.model,100)&&d.version===text_(p.version,40)){
    usage_(p.deviceId,p.usage);return decision_(d);
@@ -162,6 +168,9 @@ function handle_(request){
  if(action==='access'){
   let d=devices.find(d=>d.deviceId===p.deviceId);
   if(!d&&p.type==='checkin')return {status:401,error:'Register again'};
+  if(d&&!String(d.nickname).trim()&&p.type==='register'){
+   d.nickname=nickname_(p.nickname);d.updatedAt=now;d.updatedBy='AUTO';writeDevice_(sheet,d);
+  }
   if(!d){
    const name=nickname_(p.nickname);
    if(!/^[a-f0-9]{64}$/.test(p.rateKey))throw Error('Missing rate key');

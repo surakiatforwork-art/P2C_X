@@ -4,6 +4,10 @@
 
 An LSPosed/Xposed module for testing Android camera capture flows with user-selected images. Includes an image-only gallery and a minimal crop, mirror and resize editor.
 
+## Stable v0.9.8
+
+Includes the app manager with installed app icons and search, explicit per-app capture methods, framework scope requests, optional root-assisted force stop, settings backup/import, friendly mandatory naming and server-side name recovery. Stable keeps application ID `com.phantom.p2cx`, its existing signing certificate and private data. Beta remains a separate package; its settings can be exported and imported manually. See [release notes](docs/RELEASE-v0.9.8.md).
+
 ## Stable v0.9.7
 
 The app now groups account, capture controls, settings and updates into separate cards. App-owned dialogs share the light/dark theme. The [admin console](https://p2cx-control.vercel.app/admin/) has a policy page for the minimum permitted version and automatic/manual registration approval. Saving a minimum version denies module use below that version on the next successful access check; existing account approvals and blocks are preserved. No minimum is imposed by default.
@@ -11,6 +15,8 @@ The app now groups account, capture controls, settings and updates into separate
 Normal access checks run every 12–18 minutes while the module app is running. Offline devices retain the last valid decision. Releases without registration/access checks, such as 0.6.0, cannot receive server policy. v0.9.1–v0.9.6 receive a compatible denied decision; v0.9.7 additionally displays the update requirement. See [release notes](docs/RELEASE-v0.9.7.md).
 
 ## Features
+
+Standby capture/result methods are documented in [Prepared capture methods](docs/PREPARED-CAPTURE-METHODS.md). These helpers are not wired into new runtime hooks or an automatic selector; existing app routes remain in use. The document separates tested result/buffer helpers from native session and hardware formats that remain unsupported.
 
 - Replace activity-based camera intents and supported CameraX file captures with image selection.
 - Tap a thumbnail to open its image in the editor immediately.
@@ -25,7 +31,7 @@ Normal access checks run every 12–18 minutes while the module app is running. 
 
 1. Android 8.0 or newer, with an LSPosed-compatible environment supporting libxposed API 102 or newer.
 2. Install the APK from [Releases](https://github.com/surakiatforwork-art/P2C_X/releases).
-3. Enable P2C_X in LSPosed and select the target apps in its scope.
+3. Enable P2C_X in LSPosed. Open **Manage apps** in P2C_X to request scope (framework confirmation required) and choose the image delivery method per app.
 4. Open P2C_X once and grant image access through Gallery. The module and enable-on-boot switches default to on for new settings; existing switch choices survive updates.
 5. Fully close and reopen each target app after installing/updating the module or changing scope. Existing target processes keep their loaded module code and may retain pending capture requests.
 6. Enter the target camera, press the shutter, choose an image, adjust it and confirm.
@@ -39,7 +45,7 @@ A Quick Settings tile can be added for switching the module on/off. Initial setu
 | Activity-based `ACTION_IMAGE_CAPTURE` | Gallery/editor result returned through the original activity result contract |
 | CameraX file, MediaStore and output-stream capture | JPEG written and capture callback delivered |
 | Obfuscated CameraX | DEX marker discovery and reflected method/callback inspection |
-| Optimized callback layouts | Adapters checked against GhostShift 1.29 and Nera 2691.1.0 |
+| Optimized callback layouts | Adapters checked against GhostShift 1.29 / 1.64 / 1.73 and Nera 2691.1.0 |
 | CameraX in-memory JPEG capture | Expo/SaleMate adapter; analysis and live video are not supported |
 | Direct Camera2, legacy Camera, native camera and live video | Not implemented |
 

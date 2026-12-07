@@ -38,13 +38,16 @@ final class TimestampHook {
                         Contract contract = new Contract(invocation.thisObject, invocation.args[0]);
                         Activity owner = (Activity) plugin.getMethod("getActivity").invoke(invocation.thisObject);
                         if (owner == null || owner.isFinishing() || owner.isDestroyed()) return;
+                        if(BuildConfig.CAPTURE_CONTRACTS&&!state.route(owner).equals("timestamp-native"))return;
                         if (!busy.compareAndSet(false, true)) {
                             invocation.setResult(null);
                             main.post(() -> { try { contract.reject("An image selection is already pending"); } catch (Exception e) { Hooks.log(e); } });
                             return;
                         }
                         invocation.setResult(null);
-                        main.post(() -> { pending = new Pending(owner, contract); pending.open(); });
+                        CaptureLease lease=BuildConfig.CAPTURE_CONTRACTS?CaptureLease.acquire():null;
+                        if(BuildConfig.CAPTURE_CONTRACTS&&lease==null){busy.set(false);main.post(()->{try{contract.reject("Another capture adapter is pending");}catch(Exception e){Hooks.log(e);}});return;}
+                        main.post(() -> { pending = new Pending(owner, contract,lease); pending.open(); });
                     } catch (Exception e) { Hooks.log("P2C_X unsupported Timestamp capture: " + e); }
                 }
             });
@@ -86,7 +89,8 @@ final class TimestampHook {
         Intent picker() {
             // The viewport aspect is known even though instant mode never calls ImageCapture.
             int width = Math.max(1, (int)Math.round(aspect * 10000));
-            return ActivityResults.picker().putExtra(TargetProfile.WIDTH, width).putExtra(TargetProfile.HEIGHT, 10000);
+            Intent picker=ActivityResults.picker().putExtra(TargetProfile.WIDTH, width).putExtra(TargetProfile.HEIGHT, 10000);
+            if(BuildConfig.CAPTURE_CONTRACTS)CaptureRouter.annotate(picker,"timestamp-native","Validated capture/prepareJpeg/resolve/reject contract");return picker;
         }
     }
 
@@ -96,7 +100,8 @@ final class TimestampHook {
         final AtomicBoolean completed = new AtomicBoolean();
         final Runnable timeout = () -> finish(null, "Image selection timed out");
         int request = -1;
-        Pending(Activity owner, Contract contract) { this.owner = owner; this.contract = contract; }
+        final CaptureLease lease;ActivityResults.Selection selection;
+        Pending(Activity owner, Contract contract,CaptureLease lease) { this.owner = owner; this.contract = contract;this.lease=lease; }
         void open() {
             if (owner.isDestroyed() || owner.isFinishing() || !state.enabled()) { finish(null, "Image selection cancelled"); return; }
             try {
@@ -104,6 +109,7 @@ final class TimestampHook {
                 // would be cancelled by onPause as soon as our gallery opens. Resolve the
                 // original Capacitor call independently, while normal camera pause remains intact.
                 request = results.open(owner, contract.picker(), selection -> {
+                    this.selection=selection;
                     Uri image = selection.image();
                     if (image == null || !state.enabled()) { finish(null, "Image selection cancelled"); return; }
                     new Thread(() -> {
@@ -112,7 +118,7 @@ final class TimestampHook {
                             if (completed.get()) return;
                             Context context = owner.getApplicationContext();
                             file = File.createTempFile("timestamp-native-", ".jpg", context.getCacheDir());
-                            try (FileOutputStream output = new FileOutputStream(file)) { CaptureOutput.copy(context, image, output); }
+                            try (FileOutputStream output = new FileOutputStream(file)) { if(BuildConfig.CAPTURE_CONTRACTS)CaptureOutput.copy(context,image,output,selection.transfer());else CaptureOutput.copy(context, image, output); }
                             JSONObject response = contract.prepare(file);
                             File ready = file;
                             main.post(() -> finish(ready, response));
@@ -131,18 +137,21 @@ final class TimestampHook {
             if (!completed.compareAndSet(false, true)) { if (file != null) file.delete(); return; }
             main.removeCallbacks(timeout); results.forget(request);
             try {
-                if (file != null && response instanceof JSONObject && !owner.isDestroyed() && !owner.isFinishing() && state.enabled()) {
+                if (file != null && response instanceof JSONObject && !owner.isDestroyed() && !owner.isFinishing() && state.enabled() && (!BuildConfig.CAPTURE_CONTRACTS||lease!=null&&lease.valid())) {
                     contract.resolve((JSONObject) response);
+                    if(selection!=null)selection.report(true);
                     Hooks.log("P2C_X Timestamp image delivered");
                     // Timestamp owns the file now and removes it with NativeCamera.release().
                 } else {
                     if (file != null) file.delete();
                     contract.reject(response instanceof String ? (String) response : "Image selection cancelled");
+                    if(selection!=null)selection.report(false);
                 }
             } catch (Exception e) {
                 if (file != null) file.delete();
                 Hooks.log("P2C_X Timestamp response: " + e);
-            } finally { pending = null; busy.set(false); }
+                if(selection!=null)selection.report(false);
+            } finally { if(lease!=null)lease.close();pending = null; busy.set(false); }
         }
     }
 }

@@ -12,6 +12,10 @@ final class RuntimeState {
         if ("enabled".equals(key)) Hooks.log("P2C_X remote switch changed: " + prefs.getBoolean("enabled", false));
     };
     RuntimeState(XposedInterface framework) { this.framework = framework; }
+    synchronized String route(android.content.Context context){
+        if(!enabled())return "off";
+        try{return RouteProfiles.read(preferences,context.getPackageName());}catch(RuntimeException error){return "off";}
+    }
     synchronized boolean enabled() {
         try {
             if (preferences == null) {
