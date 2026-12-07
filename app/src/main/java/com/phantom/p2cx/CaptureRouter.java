@@ -36,7 +36,7 @@ final class CaptureRouter {
             boolean verified=special.equals("j6.f")||special.equals("l6.s")||special.equals("q6.x")||special.equals("A4.M");
             if(verified){
                 boolean match=verifiedR8(pkg,version,special);
-                if(!match)return reject(Status.UNSUPPORTED,"R8 callback requires its verified app version",key);
+                if(!match)return reject(Status.UNSUPPORTED,"R8 callback does not match its supported app",key);
             }else if(!standardCallback(args[2]))return reject(Status.AMBIGUOUS,"Saved/error callback contract is incomplete or ambiguous",key);
             CaptureOutput output=new CaptureOutput(args[0]);String kind=output.destinationKind();
             CaptureCallback callback=special.equals("q6.x")?Ghost173Callback.create(args[2],output):CaptureCallback.create(args[2],output);
@@ -46,7 +46,7 @@ final class CaptureRouter {
     private static Plan ready(String id,String reason,String key,Executor executor,CaptureOutput output,CaptureCallback callback,MemoryCapture memory){return new Plan(Status.READY,id,reason+(id.equals(successes.get(key))?"; previous success revalidated":""),key,executor,output,callback,memory);}
     private static Plan reject(Status status,String reason,String key){return new Plan(status,"original-camera",reason,key,null,null,null,null);}
     static void succeeded(Plan plan){if(plan!=null&&plan.status==Status.READY)successes.put(plan.key,plan.id);}
-    static boolean verifiedR8(String pkg,String version,String callback){return callback.equals("j6.f")&&pkg.equals("com.phantom.ghostshift")&&version.equals("1.29")||callback.equals("l6.s")&&pkg.equals("com.phantom.ghostshift")&&version.equals("1.64")||callback.equals("q6.x")&&pkg.equals("com.phantom.ghostshift")&&version.equals("1.73")||callback.equals("A4.M")&&pkg.equals("com.mca.neraapp")&&version.equals("2691.1.0");}
+    static boolean verifiedR8(String pkg,String version,String callback){return callback.equals("j6.f")&&pkg.equals("com.phantom.ghostshift")||callback.equals("l6.s")&&pkg.equals("com.phantom.ghostshift")||callback.equals("q6.x")&&pkg.equals("com.phantom.ghostshift")||callback.equals("A4.M")&&pkg.equals("com.mca.neraapp");}
     static void annotate(Intent picker,String id,String reason){picker.putExtra(RouteDiagnostics.ROUTE,id);picker.putExtra(RouteDiagnostics.REASON,reason);}
     static boolean standardCallback(Object callback){
         Set<String> saved=new HashSet<>(),errors=new HashSet<>();

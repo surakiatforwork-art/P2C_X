@@ -32,7 +32,8 @@ final class BetaContractChecks {
         check(CaptureRouter.prepare(context,method,capture,new Object[]{file,null,new Callback()}).status==CaptureRouter.Status.UNSUPPORTED,"Missing executor rejected");
         check(CaptureRouter.prepare(context,Capture.class.getMethod("unrelated"),capture,new Object[0]).status==CaptureRouter.Status.NO_MATCH,"Unknown call left untouched");
         check(CaptureRouter.prepare(context,method,new Object(),new Object[]{file,direct,new Callback()}).status==CaptureRouter.Status.UNSUPPORTED,"Wrong receiver rejected");
-        check(CaptureRouter.verifiedR8("com.phantom.ghostshift","1.64","l6.s")&&!CaptureRouter.verifiedR8("com.phantom.ghostshift","1.65","l6.s")&&!CaptureRouter.verifiedR8("another.app","1.64","l6.s"),"R8 exception constrained to verified app/version");
+        check(CaptureRouter.verifiedR8("com.phantom.ghostshift","1.64","l6.s")&&CaptureRouter.verifiedR8("com.phantom.ghostshift","1.65","l6.s")&&!CaptureRouter.verifiedR8("another.app","1.64","l6.s"),"R8 adapter accepts future versions but remains app constrained");
+        check(CaptureRouter.verifiedR8("com.mca.neraapp","2691.1.2","A4.M")&&CaptureRouter.verifiedR8("com.mca.neraapp","future","A4.M")&&!CaptureRouter.verifiedR8("another.app","2691.1.2","A4.M"),"Nera versions are not gated; app identity remains required");
         CaptureLease first=CaptureLease.acquire();check(first!=null&&CaptureLease.acquire()==null,"Only one adapter owns pending capture");first.close();CaptureLease second=CaptureLease.acquire();check(second!=null,"Lease released");first.close();check(CaptureLease.acquire()==null,"Stale lease cannot release new owner");second.close();
         backup(context);
         report.append("Beta package/provider isolation, request-based file/stream routing, revalidated hints, unknown/ambiguous rejection, cross-adapter ownership and settings backup/restore protection passed\n");
