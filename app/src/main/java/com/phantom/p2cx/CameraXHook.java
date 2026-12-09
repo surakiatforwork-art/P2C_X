@@ -21,6 +21,7 @@ final class CameraXHook {
     private WeakReference<Activity> activity = new WeakReference<>(null);
     private final java.util.Set<String> installed = new java.util.HashSet<>();
     private final AtomicBoolean scanning = new AtomicBoolean();
+    private boolean expoInstalled;
     private volatile Pending current;
     private long lastMismatch;
 
@@ -34,12 +35,15 @@ final class CameraXHook {
         if(BuildConfig.CAPTURE_CONTRACTS)Hooks.all(Activity.class,"onDestroy",new Hooks.Callback(){@Override protected void after(Hooks.Call call){Pending pending=current;if(pending!=null&&pending.owner.get()==call.thisObject)pending.cancel("Camera activity closed");}});
         Hooks.all(Activity.class, "onResume", new Hooks.Callback() {
             @Override protected void after(Hooks.Call param) {
-                Activity foreground = (Activity) param.thisObject;
-                activity = new WeakReference<>(foreground);
-                installCapture(foreground.getClassLoader());
-                discover(foreground, foreground.getClassLoader());
+                resumed((Activity) param.thisObject);
             }
         });
+        Hooks.exact(Instrumentation.class, "callActivityOnResume", Activity.class, new Hooks.Callback() {
+            @Override protected void after(Hooks.Call param) {
+                resumed((Activity) param.args[0]);
+            }
+        });
+        installCapture(loader);
         Hooks.exact(Application.class, "attach", Context.class, new Hooks.Callback() {
             @Override protected void after(Hooks.Call param) {
                 installCapture(loader);
@@ -48,18 +52,69 @@ final class CameraXHook {
         });
     }
 
+    private void resumed(Activity foreground) {
+        if (foreground == null || foreground.isFinishing() || foreground.isDestroyed()) return;
+        Activity previous = activity.get();
+        activity = new WeakReference<>(foreground);
+        if (previous != foreground) Hooks.log("P2C_X capture lifecycle resumed: " + packageName);
+        installCapture(foreground.getClassLoader());
+        discover(foreground, foreground.getClassLoader());
+    }
+
     private synchronized void installCapture(ClassLoader loader) {
         installClass("androidx.camera.core.ImageCapture", loader);
+        if (!expoInstalled && packageName.equals("com.anonymous.salemate")) {
+            Class<?> bridge=Hooks.find("expo.modules.camera.ExpoCameraView",loader);
+            if(bridge!=null)for(Method method:bridge.getDeclaredMethods()) {
+                Class<?>[] args=method.getParameterTypes();
+                if(!method.getName().equals("takePicture")||method.getReturnType()!=void.class||args.length!=4||args[2]!=java.io.File.class||!args[0].getName().equals("expo.modules.camera.PictureOptions"))continue;
+                try {
+                    args[1].getMethod("resolve",Object.class);
+                    args[1].getMethod("reject",String.class,String.class,Throwable.class);
+                    bridge.getMethod("onPictureSaved",android.os.Bundle.class);
+                    Hooks.method(method,new Hooks.Callback(){@Override protected void before(Hooks.Call call){interceptExpo(call);}});
+                    expoInstalled=true;Hooks.log("P2C_X Expo picture bridge ready: "+packageName);
+                }catch(ReflectiveOperationException error){Hooks.log("P2C_X Expo bridge unsupported: "+error.getClass().getSimpleName());}
+            }
+        }
+    }
+
+    private void interceptExpo(Hooks.Call call) {
+        Activity owner=activity.get();
+        if(!state.enabled()||owner==null||owner.isFinishing()||owner.isDestroyed()||!state.route(owner).equals("camerax-jpeg-memory"))return;
+        try {
+            if(busy.get()) {
+                Method reject=call.args[1].getClass().getMethod("reject",String.class,String.class,Throwable.class);
+                reject.setAccessible(true);call.setResult(null);
+                reject.invoke(call.args[1],"E_P2CX_BUSY","An image selection is already pending",null);
+                return;
+            }
+            ExpoPictureCallback callback=new ExpoPictureCallback(call.thisObject,call.args[0],call.args[1],owner.getCacheDir());
+            CaptureOutput output=new CaptureOutput(new ExpoPictureCallback.Output(callback.file));
+            CaptureLease lease=CaptureLease.acquire();
+            if(lease==null){callback.file.delete();return;}
+            if(!busy.compareAndSet(false,true)){callback.file.delete();lease.close();return;}
+            Pending pending=new Pending(owner.getApplicationContext(),output,callback,null,command->main.post(command),ActivityResults.picker(),null,lease);
+            current=pending;call.setResult(null);
+            Hooks.log("P2C_X Expo JPEG bridge selected: "+packageName);
+            main.post(()->pending.open(owner));
+        }catch(Exception error){Hooks.log("P2C_X Expo contract rejected; original capture retained: "+error);}
     }
 
     private void discover(Context context, ClassLoader loader) {
         if (!scanning.compareAndSet(false, true)) return;
         new Thread(() -> {
             try {
-                for (String name : DexCaptureScanner.find(context.getApplicationInfo())) installClass(name, loader);
+                java.util.Set<String> candidates = DexCaptureScanner.find(context.getApplicationInfo());
+                for (String name : candidates) installClass(name, loader);
+                installCapture(loader);
+                Hooks.log("P2C_X CameraX discovery complete: " + packageName
+                        + "; candidates=" + candidates.size() + "; installed=" + installedCount());
             } catch (Throwable error) { Hooks.log("P2C_X CameraX discovery: " + error); }
         }, "P2CX-discovery").start();
     }
+
+    private synchronized int installedCount() { return installed.size(); }
 
     private synchronized void installClass(String name, ClassLoader loader) {
         if (installed.contains(name)) return;

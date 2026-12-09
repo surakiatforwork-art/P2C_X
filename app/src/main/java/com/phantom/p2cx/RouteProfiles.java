@@ -30,7 +30,7 @@ final class RouteProfiles {
             case "camerax-file":return "ใช้เมื่อ CameraX ขอรับภาพเป็นไฟล์ รวม callback ที่ถูกย่อชื่อของ GhostShift 1.29 / 1.64 / 1.73 และ Nera รุ่นที่ตรวจสอบแล้ว";
             case "camerax-stream":return "ใช้เมื่อ CameraX รับข้อมูลผ่าน OutputStream ไม่ใช่ตัวเลือกแทนการบันทึกเป็นไฟล์";
             case "camerax-mediastore":return "ใช้เมื่อ CameraX ขอเพิ่มภาพผ่าน MediaStore";
-            case "camerax-jpeg-memory":return "ใช้เมื่อ CameraX ขอรับ ImageProxy แบบ JPEG เช่น SaleMate รุ่นที่ทดสอบ ไม่รองรับ RAW/HDR ผ่านวิธีนี้";
+            case "camerax-jpeg-memory":return "ใช้กับ CameraX ImageProxy แบบ JPEG หรือ Expo Camera ของ SaleMate ที่ตรวจสอบรูปแบบรับส่งได้ ไม่รองรับ RAW/HDR หรือ PictureRef ผ่านวิธีนี้";
             case "timestamp-native":return "ใช้กับ NativeCameraPlugin ของ Timestamp เท่านั้น โหมด WebView ใช้คนละเส้นทางและยังไม่รองรับ";
             default:return "ปล่อยให้แอปใช้กล้องเดิม ไม่แทนภาพจากแกลเลอรี่";
         }

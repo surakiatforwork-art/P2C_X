@@ -14,8 +14,8 @@ android {
         applicationId betaChannel ? 'com.phantom.p2cx.beta' : 'com.phantom.p2cx'
         minSdk 26
         targetSdk 35
-        versionCode 32
-        versionName betaChannel ? '0.9.10-beta.1' : '0.9.9'
+        versionCode 33
+        versionName betaChannel ? '0.9.11-beta.1' : '0.9.10'
         manifestPlaceholders = [appLabel: betaChannel ? 'P2C_X Beta' : 'P2C_X']
         buildConfigField 'boolean', 'BETA_CHANNEL', betaChannel.toString()
         buildConfigField 'boolean', 'CAPTURE_CONTRACTS', 'true'
